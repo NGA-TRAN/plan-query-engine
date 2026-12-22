@@ -1,31 +1,37 @@
 # Plan Query Engine
 
+[![npm alpha](https://img.shields.io/npm/v/plan-query-engine/alpha?label=npm%20alpha)](https://www.npmjs.com/package/plan-query-engine)
+[![Checks](https://github.com/NGA-TRAN/plan-query-engine/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/NGA-TRAN/plan-query-engine/actions/workflows/checks.yml)
+
 Run SQL in a browser and inspect the resulting Apache DataFusion physical
 plan. The engine runs in a dedicated Web Worker using WebAssembly. SQL and
 results stay in the browser; no database server is required.
 
 **Alpha.** This is an independent open-source project, not an Apache
-Software Foundation distribution. The default build produces a local
-preview. See [release checks](RELEASE.md) for the separate npm artifact.
+Software Foundation distribution.
 
-## Build locally
+[npm package](https://www.npmjs.com/package/plan-query-engine) ·
+[Source](https://github.com/NGA-TRAN/plan-query-engine) ·
+[Releases](https://github.com/NGA-TRAN/plan-query-engine/releases) ·
+[Report an issue](https://github.com/NGA-TRAN/plan-query-engine/issues)
 
-Use Node 24.21.0, rustup, a wasm-capable clang and `llvm-ar`. The Rust
-toolchain and target are pinned in `datafusion-wasm/rust-toolchain.toml`.
+## Install
+
+The npm package includes the compiled engine. You don't need Rust to use it.
 
 ```sh
-npm ci --ignore-scripts
-(
-  cd datafusion-wasm
-  sh build.sh --check
-  cargo install --locked --version 0.2.100 --bin wasm-bindgen --root ../.local/wasm-tools wasm-bindgen-cli
-)
-npm run build
+npm install --save-exact plan-query-engine@alpha
 ```
 
-This creates a private `.tgz` in `dist/` and verifies its extracted contents
-in `dist/package/`. For troubleshooting see [the Rust build](datafusion-wasm/README.md).
-See [Contributing](CONTRIBUTING.md) for CI and browser tests.
+For an app that serves `public/` at the site root, copy the browser files
+and their notices into `public/engine/`:
+
+```sh
+mkdir -p public/engine
+for file in index.js worker.js plan_query_engine.js plan_query_engine_bg.wasm LICENSE NOTICE; do
+  cp "node_modules/plan-query-engine/$file" public/engine/
+done
+```
 
 ## Use the browser module
 
@@ -33,7 +39,8 @@ Serve `index.js`, `worker.js`, `plan_query_engine.js` and
 `plan_query_engine_bg.wasm` together from the same origin as the app. Keep
 their filenames and relative paths intact. Serve WASM as `application/wasm`
 and JS as `text/javascript`. Make the package's `LICENSE` and `NOTICE`
-available alongside them. For example, with these files under `/engine/`:
+available alongside them. Run this example in a browser module
+(`<script type="module">`) using HTTPS or localhost:
 
 ```js
 import { createQueryEngine, listDatasets } from "/engine/index.js";
@@ -62,7 +69,7 @@ try {
 `listDatasets()` does not load WASM. Pick a sample from `presets` or write a
 single read-only statement. **Tiny shop** has orders and users. **Bike share**
 has 16,384 rides, 24 stations, three passes and four neighborhoods. Both
-datasets are synthetic and versioned. See the [v1 types](src/core/queryApi.ts).
+datasets are synthetic and versioned. See the [v1 types](https://github.com/NGA-TRAN/plan-query-engine/blob/main/src/core/queryApi.ts).
 
 - `run` executes the query, returning its physical plan and a result preview.
   Values are strings or SQL `null`, in field order. The engine drains the
@@ -103,10 +110,34 @@ example the second aggregate is also fully clustered. With the partitioned
 join, the aggregate above the join reports `Partial([0])`: the input is
 clustered by station ID, the first grouping key. This is still a single-stage
 aggregate, not a partial/final pair. See
-[the plan checks](tools/check-bike-range.mjs) for a composite-key counterexample.
+[the plan checks](https://github.com/NGA-TRAN/plan-query-engine/blob/main/tools/check-bike-range.mjs) for a composite-key counterexample.
+
+## Build locally
+
+To change the engine, clone the [repository](https://github.com/NGA-TRAN/plan-query-engine)
+and run these commands from its root. Use Node 24.21.0, rustup, a wasm-capable
+clang and `llvm-ar`. The Rust toolchain and target are pinned in
+`datafusion-wasm/rust-toolchain.toml`.
+
+```sh
+npm ci --ignore-scripts
+(
+  cd datafusion-wasm
+  sh build.sh --check
+  cargo install --locked --version 0.2.100 --bin wasm-bindgen --root ../.local/wasm-tools wasm-bindgen-cli
+)
+npm run build
+```
+
+The default build creates a private preview archive in `dist/` and verifies
+its extracted contents in `dist/package/`. See the
+[Rust build](https://github.com/NGA-TRAN/plan-query-engine/blob/main/datafusion-wasm/README.md),
+[contributing guide](https://github.com/NGA-TRAN/plan-query-engine/blob/main/CONTRIBUTING.md)
+and [release checks](https://github.com/NGA-TRAN/plan-query-engine/blob/main/RELEASE.md).
 
 ## License
 
-Apache-2.0 for this project's code. See [LICENSE](LICENSE), [NOTICE](NOTICE)
-and the [third-party notice inventory](tools/query-notices/README.md).
+Apache-2.0 for this project's code. See [LICENSE](https://github.com/NGA-TRAN/plan-query-engine/blob/main/LICENSE),
+[NOTICE](https://github.com/NGA-TRAN/plan-query-engine/blob/main/NOTICE)
+and the [third-party notice inventory](https://github.com/NGA-TRAN/plan-query-engine/blob/main/tools/query-notices/README.md).
 Dependencies retain their own terms. The package carries the combined notices.

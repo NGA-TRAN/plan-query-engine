@@ -17,7 +17,7 @@ import { build } from "vite";
 import { describeBikeRanges } from "../src/datasets/bikeShare.ts";
 import { generateNotices } from "./query-notices/generate.mjs";
 
-const { name, version, license, repository } = JSON.parse(
+const { name, version, description, license, repository } = JSON.parse(
   await readFile("package.json", "utf8"),
 );
 const run = (cmd, args) => execFileSync(cmd, args, { stdio: "inherit" });
@@ -74,6 +74,7 @@ export async function buildBundle(tmp, mode = "private") {
   );
   await copyFile(join(types, "core/queryApi.d.ts"), join(out, "queryApi.d.ts"));
   await copyFile("LICENSE", join(out, "LICENSE"));
+  await copyFile("README.md", join(out, "README.md"));
   await writeFile(
     join(out, "NOTICE"),
     `${await readFile("NOTICE", "utf8")}\n${generateNotices().text}`,
@@ -93,6 +94,7 @@ export async function buildBundle(tmp, mode = "private") {
   await json("package.json", {
     name,
     version,
+    description,
     license,
     repository,
     private: !candidate,
@@ -109,6 +111,7 @@ export async function buildBundle(tmp, mode = "private") {
       "plan_query_engine_bg.wasm",
       "NOTICE",
       "LICENSE",
+      "README.md",
     ],
   });
   return out;
