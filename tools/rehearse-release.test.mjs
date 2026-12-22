@@ -11,7 +11,9 @@ import { buildBundle } from "./pack-query.mjs";
 // fixture (including the version) against the consuming host's contract.
 const pkg = {
   name: "plan-query-engine",
-  version: "0.1.0-alpha.1",
+  version: "0.1.0-alpha.2",
+  description:
+    "Run SQL in the browser and inspect physical plans using Apache DataFusion and WebAssembly",
   license: "Apache-2.0",
   repository: "github:NGA-TRAN/plan-query-engine",
   private: true,
@@ -28,6 +30,7 @@ const pkg = {
     "plan_query_engine_bg.wasm",
     "NOTICE",
     "LICENSE",
+    "README.md",
   ],
 };
 const manifest = {
@@ -144,6 +147,8 @@ async function checkPrivateBuild(dir) {
   assert.deepEqual(expected.get("manifest.json"), json(manifest));
   const text = (key) =>
     new TextDecoder("utf-8", { fatal: true }).decode(expected.get(key));
+  assert.equal(text("README.md"), await readFile("README.md", "utf8"));
+  assert.match(text("README.md"), /npm install .*plan-query-engine@alpha/);
   assert.match(text("LICENSE"), /Apache License\s+Version 2\.0/);
   assert.match(text("NOTICE"), /^Plan Query Engine/);
   assert.match(text("NOTICE"), /Apache DataFusion/);

@@ -26,8 +26,9 @@ the preview. Only two metadata files should differ:
 The packer runs offline with lifecycle scripts disabled. The verification
 test rebuilds the JS, declarations and notices using the same WASM and
 bindings. It checks every member byte of both archives against that build,
-including raw `LICENSE` and combined `NOTICE`. Both archives must be flat
-POSIX ustar under `package/`, with ten nonempty regular files, at most 64 MiB
+including the repository `README.md`, raw `LICENSE` and combined `NOTICE`.
+Both archives must be flat POSIX ustar under `package/`, with eleven
+nonempty regular files, at most 64 MiB
 compressed and 96 MiB expanded. A stale archive, metadata drift or extra
 member fails the test. Review the test fixture when changing versions.
 
@@ -77,7 +78,9 @@ behavior or host integration.
   and a public package. Verify the resulting attestation.
 - [ ] **Before host adoption:** download the immutable registry tarball,
   compare it and both documents to the reviewed digests, and verify the
-  version, tag and registry integrity. Block adoption on any discrepancy.
+  version, tag, registry integrity and README on the version-specific npm
+  page. Link that page from a GitHub prerelease tagged at the exact source
+  commit. Block adoption on any discrepancy.
   Require a separate host approval and exact URL/version/digest pin; test
   lazy loading, browser execution, notices, upgrades, old tabs and rollback.
   If a release is bad, disable or revert the host pin and issue corrected

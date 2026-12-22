@@ -13,6 +13,7 @@ const files = (await readdir(root)).sort();
 assert.deepEqual(files, [
   "LICENSE",
   "NOTICE",
+  "README.md",
   "index.d.ts",
   "index.js",
   "manifest.json",
@@ -43,6 +44,10 @@ const pkg = JSON.parse(await readFile(asset("package.json"), "utf8"));
 assert.equal(pkg.name, "plan-query-engine");
 assert.equal(pkg.private, true);
 assert.equal(pkg.license, "Apache-2.0");
+assert.deepEqual(
+  await readFile(asset("README.md")),
+  await readFile("README.md"),
+);
 assert.deepEqual(await readFile(asset("LICENSE")), await readFile("LICENSE"));
 const notice = await readFile(asset("NOTICE"), "utf8");
 assert.ok(notice.startsWith(await readFile("NOTICE", "utf8")));
