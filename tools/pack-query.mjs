@@ -19,12 +19,10 @@ const { name, version, license, repository } = JSON.parse(
   await readFile("package.json", "utf8"),
 );
 const run = (cmd, args) => execFileSync(cmd, args, { stdio: "inherit" });
-await mkdir("dist", { recursive: true });
-const tmp = await mkdtemp("dist/stage-");
-const out = join(tmp, "bundle");
-const types = join(tmp, "types");
 
-try {
+export async function buildPrivateBundle(tmp) {
+  const out = join(tmp, "bundle");
+  const types = join(tmp, "types");
   await build({
     configFile: false,
     publicDir: false,
@@ -46,7 +44,8 @@ try {
   for (const file of ["plan_query_engine.js", "plan_query_engine_bg.wasm"]) {
     await copyFile(join("public/datafusion", file), join(out, file));
   }
-  run("tsc", [
+  run(process.execPath, [
+    "node_modules/typescript/bin/tsc",
     "--declaration",
     "--emitDeclarationOnly",
     "--outDir",
@@ -80,7 +79,7 @@ try {
     writeFile(join(out, file), JSON.stringify(data, null, 2) + "\n");
   await json("manifest.json", {
     apiVersion: 1,
-    datafusion: "55.2.0",
+    datafusion: "56.0.0",
     datasets: [
       { id: "tiny-shop", version: "1" },
       { id: "bike-share", version: "1" },
@@ -107,28 +106,37 @@ try {
       "LICENSE",
     ],
   });
-  const [pack] = JSON.parse(
-    execFileSync(
-      "npm",
-      [
-        "pack",
-        `./${out}`,
-        "--json",
-        "--ignore-scripts",
-        "--pack-destination",
-        tmp,
-      ],
-      { encoding: "utf8" },
-    ),
-  );
-  const archive = join(tmp, pack.filename);
-  run("tar", ["-xzf", archive, "-C", tmp]);
-  const unpacked = join(tmp, "package");
-  run(process.execPath, ["tools/check-query-package.mjs", unpacked]);
-  await rm("dist/package", { recursive: true, force: true });
-  await rename(unpacked, "dist/package");
-  await rename(archive, `dist/${pack.filename}`);
-  console.log("Verified private package:", `dist/${pack.filename}`);
-} finally {
-  await rm(tmp, { recursive: true, force: true });
+  return out;
+}
+
+if (import.meta.main) {
+  await mkdir("dist", { recursive: true });
+  const tmp = await mkdtemp("dist/stage-");
+  try {
+    const out = await buildPrivateBundle(tmp);
+    const [pack] = JSON.parse(
+      execFileSync(
+        "npm",
+        [
+          "pack",
+          `./${out}`,
+          "--json",
+          "--ignore-scripts",
+          "--pack-destination",
+          tmp,
+        ],
+        { encoding: "utf8" },
+      ),
+    );
+    const archive = join(tmp, pack.filename);
+    run("tar", ["-xzf", archive, "-C", tmp]);
+    const unpacked = join(tmp, "package");
+    run(process.execPath, ["tools/check-query-package.mjs", unpacked]);
+    await rm("dist/package", { recursive: true, force: true });
+    await rename(unpacked, "dist/package");
+    await rename(archive, `dist/${pack.filename}`);
+    console.log("Verified private package:", `dist/${pack.filename}`);
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
 }

@@ -30,16 +30,21 @@ export function checkPlan(physical, join) {
   );
   assert.match(
     physical,
-    /AggregateExec: mode=SinglePartitioned, .*start_hour.*ordering_mode=Sorted/,
+    /AggregateExec: mode=SinglePartitioned, .*start_hour.*group_clustering_mode=Full/,
   );
+  assert.match(physical, /output_ordering=station_id@0 ASC, start_hour@1 ASC/);
   if (join) {
     assert.match(
       physical,
-      /HashJoinExec: mode=Partitioned.*\n +DataSourceExec: .+output_ordering=id@0 ASC\n[^]*ordering_mode=Sorted/,
+      /AggregateExec: mode=SinglePartitioned, .*group_clustering_mode=Partial\(\[0\]\)\n +HashJoinExec/,
+    );
+    assert.match(
+      physical,
+      /HashJoinExec: mode=Partitioned.*\n +DataSourceExec: .+output_ordering=id@0 ASC\n[^]*group_clustering_mode=Full/,
     );
   } else {
     assert.doesNotMatch(physical, /JoinExec/);
-    assert.equal(physical.match(/ordering_mode=Sorted/g)?.length, 2);
+    assert.equal(physical.match(/group_clustering_mode=Full/g)?.length, 2);
   }
 }
 
@@ -88,7 +93,7 @@ if (import.meta.main) {
   for (const [i, run] of plans.entries()) {
     console.log(run.physicalPlan ?? run.diagnostics);
     assert.equal(run.status, "ok");
-    assert.equal(run.engineVersion, "55.2.0");
+    assert.equal(run.engineVersion, "56.0.0");
     assert.equal(run.result.truncated, false);
     assert.deepEqual(run.result.rows.sort(), baseline[i].result.rows.sort());
     assert.match(baseline[i].physicalPlan, /RepartitionExec/);

@@ -25,7 +25,7 @@ node tools/query-notices/generate.mjs
 ## Scope
 
 The engine defines no Cargo features. The `wasm32-unknown-unknown` inventory
-includes 177 normal dependency versions, 38 build and procedural macro
+includes 178 normal dependency versions, 38 build and procedural macro
 inputs and 37 supplemental texts. These are source inputs, not a claim
 that all survive linking. Check the final JS helpers, WASM, runtime,
 bundled C/data and any host dependencies before distribution. The inventory
@@ -38,7 +38,9 @@ illustration under `assets/images` is not a runtime input. Keep Apache and
 MIT for `arrow-array`, and both BSD licenses for `zstd-sys`. Legacy Cargo
 slash alternatives are treated as OR. The FlatBuffers 25.12.19 crate lacks
 a license file; its [upstream LICENSE](https://github.com/google/flatbuffers/blob/7e163021e59cca4f8e1e35a7c828b5c6b7915953/LICENSE)
-matches the Apache-2.0 text supplied by Arrow, ignoring whitespace.
+matches the Apache-2.0 text supplied by `object_store`, ignoring whitespace.
+Arrow 60's license also identifies the MIT-licensed `arrow-array/src/delta.rs`.
+Keep that attribution with Arrow and retain the humantime credit in Object Store.
 Supplemental source evidence is documented [separately](supplemental/README.md).
 
 ## Updating

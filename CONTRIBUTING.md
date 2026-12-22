@@ -35,16 +35,25 @@ DataFusion and Arrow dependency families aligned. Review changes to Cargo
 inputs against [the notices](tools/query-notices/README.md) before changing
 inventory hashes. Test both ordinary and range layouts when altering datasets.
 
+## DataFusion upgrades
+
+Use a separate PR for each stable release. Check `cargo info datafusion`
+outside the locked crate, then pin `datafusion` and `datafusion-datasource`
+to the same exact version and update `Cargo.lock`. Keep the Rust and WASM
+targets on one lockfile. Check actual plans and `SHOW datafusion.optimizer.*`
+values for the five supported settings before changing expectations. Check
+the package version, manifest, upstream notices and host compatibility
+separately; never use a floating version or publish from the upgrade PR.
+
+Run `npm run ci:local` and the offline rehearsal below. Confirm all presets
+match native results and the range samples still avoid repartitioning.
+Verify the host's displayed defaults and exported diagrams with the new
+private package before proposing a release.
+
 ## Before a first release
 
-Source visibility and package publication are separate maintainer decisions.
-Review the entire Git history, contributor rights, sample data and queries,
-third-party terms, generated JS/WASM, and package file list. Re-run CI from
-a clean checkout. Confirm that host builds preserve the runtime assets and
-license links, load on demand and support upgrade and rollback. Turn on
-server-side branch protection and secret scanning when supported.
-
-Both npm manifests are private and Cargo publishing is disabled. There is
-no release workflow. A future public release needs an explicit review of
-the package name, version, npm trusted publishing, provenance and release
-permissions. Do not put publishing tokens in the repository.
+After the private build, follow the [local rehearsal and release checklist](RELEASE.md).
+The rehearsal is separate from `npm test` because it needs the built archive.
+Source visibility and npm publication require separate approvals. Both npm
+manifests remain private, Cargo publishing is disabled and there is no release
+workflow.

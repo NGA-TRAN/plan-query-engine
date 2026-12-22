@@ -1,6 +1,6 @@
 {
   "name": "plan-query-engine",
-  "version": "0.1.0-alpha.0",
+  "version": "0.1.0-alpha.1",
   "description": "Run SQL in the browser and inspect physical plans using Apache DataFusion and WebAssembly",
   "private": true,
   "license": "Apache-2.0",

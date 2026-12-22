@@ -72,16 +72,23 @@ function compareNative(tables, runs) {
   for (const [i, line] of lines.entries()) {
     const native = JSON.parse(line);
     assert.equal(native.status, "ok");
-    assert.equal(native.engineVersion, "55.2.0");
+    assert.equal(native.engineVersion, "56.0.0");
     assert.deepEqual(native.request, runs[i].request);
-    if (native.request.settings.rangeLayout) {
-      native.result.rows.sort();
-      runs[i].result.rows.sort();
-    }
-    assert.deepEqual(native.result, runs[i].result);
+    assert.equal(native.result.truncated, false);
+    // Only the built-in presets are compared here. Preserve order for
+    // their sorted queries; otherwise retain duplicates and SQL nulls.
+    const ordered = /\bORDER BY\b/i.test(native.request.sql);
+    const comparable = (result) =>
+      ordered
+        ? result
+        : {
+            ...result,
+            rows: result.rows.map((row) => JSON.stringify(row)).sort(),
+          };
+    assert.deepEqual(comparable(native.result), comparable(runs[i].result));
   }
   console.log(
-    `Bike share: ${runs.length} WASM results match native DataFusion`,
+    `${runs[0].request.dataset.id}: ${runs.length} WASM results match native DataFusion`,
   );
 }
 
@@ -116,8 +123,24 @@ export async function checkTeaching({ asset, wasm, bindings, shop, bike }) {
     });
     assert.equal(reply.status, status, JSON.stringify(reply));
     assert.deepEqual(reply.request, input);
-    assert.equal(reply.engineVersion, "55.2.0");
+    assert.equal(reply.engineVersion, "56.0.0");
     return reply;
+  }
+
+  if (process.env.VERIFY_TEACHING_NATIVE === "true") {
+    const shopRuns = [];
+    for (const { sql } of shop.presets) {
+      for (const targetPartitions of [1, 2, 4]) {
+        shopRuns.push(
+          await run({
+            dataset: shop.dataset,
+            sql,
+            settings: { targetPartitions, batchSize: 3 },
+          }),
+        );
+      }
+    }
+    compareNative(TINY_SHOP_TABLES, shopRuns);
   }
 
   const tables = bikeShareTables();
@@ -176,7 +199,7 @@ export async function checkTeaching({ asset, wasm, bindings, shop, bike }) {
       join,
     );
     const analyzed = await run({ sql, settings, action: "analyze" });
-    assert.match(analyzed.measuredPlan, /ordering_mode=Sorted/);
+    assert.match(analyzed.measuredPlan, /group_clustering_mode=Full/);
     assert.doesNotMatch(analyzed.measuredPlan, /RepartitionExec/);
     ranged.push(response);
   }

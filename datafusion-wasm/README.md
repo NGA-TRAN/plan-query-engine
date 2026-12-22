@@ -1,7 +1,7 @@
 # Plan Query Engine — Rust
 
 `query_sql(request, tables)` accepts two JSON strings and returns one JSON
-string. Each call creates a fresh Apache DataFusion 55.2.0 session. Pass the
+string. Each call creates a fresh Apache DataFusion 56.0.0 session. Pass the
 trusted inline tables separately from the request. Both Tiny shop and Bike
 share are built in; `settings.rangeLayout` selects the validated range layout
 for Bike share. No Cargo feature flags are required.
