@@ -7,9 +7,9 @@ the final distribution meets all applicable requirements.
 
 ## Scope and sources
 
-- Complete upstream `NOTICE.txt` files for [Apache DataFusion 55.2.0](https://github.com/apache/datafusion/blob/500744d5c25499055e3b2ca46b022bc425989203/NOTICE.txt),
-  [Apache Arrow Rust 59.2.0](https://github.com/apache/arrow-rs/blob/782e5a685501a9db6cc8e9a3b7cbff894940c47a/NOTICE.txt)
-  and [Apache Arrow Object Store 0.13.2](https://github.com/apache/arrow-rs-object-store/blob/7a65b75b0d26fd8a282999462cb7030fb85fdcc3/NOTICE.txt).
+- Complete upstream `NOTICE.txt` files for [Apache DataFusion 56.0.0](https://github.com/apache/datafusion/blob/7e7ae72a820e2bf87da1205b96639fba334ed2f7/NOTICE.txt),
+  [Apache Arrow Rust 60.2.0](https://github.com/apache/arrow-rs/blob/5d46410e46b2f5c09fc5dbdef856efcc28541c85/NOTICE.txt)
+  and [Apache Arrow Object Store 0.14.3](https://github.com/apache/arrow-rs-object-store/blob/f6b63d9be6524fdf5af0a7fd6142ea9318c16cd7/NOTICE.txt).
   Arrow retains both chronoutil and compact-thrift credits; this does not
   establish inclusion of Parquet or compact-thrift. The Cargo inventory must
   also retain Apache terms and `arrow-array`'s separate MIT text.
@@ -72,12 +72,12 @@ def github(name, repo, commit, path):
         "-H", "Accept: application/vnd.github.raw+json",
     ])
 
-github("apache-datafusion-55.2.0-NOTICE", "apache/datafusion",
-       "500744d5c25499055e3b2ca46b022bc425989203", "NOTICE.txt")
-github("apache-arrow-rust-59.2.0-NOTICE", "apache/arrow-rs",
-       "782e5a685501a9db6cc8e9a3b7cbff894940c47a", "NOTICE.txt")
-github("apache-object_store-0.13.2-NOTICE", "apache/arrow-rs-object-store",
-       "7a65b75b0d26fd8a282999462cb7030fb85fdcc3", "NOTICE.txt")
+github("apache-datafusion-56.0.0-NOTICE", "apache/datafusion",
+       "7e7ae72a820e2bf87da1205b96639fba334ed2f7", "NOTICE.txt")
+github("apache-arrow-rust-60.2.0-NOTICE", "apache/arrow-rs",
+       "5d46410e46b2f5c09fc5dbdef856efcc28541c85", "NOTICE.txt")
+github("apache-object_store-0.14.3-NOTICE", "apache/arrow-rs-object-store",
+       "f6b63d9be6524fdf5af0a7fd6142ea9318c16cd7", "NOTICE.txt")
 github("zstd-sys-2.2.0-zstd-1.6.0-legacy-BSD-2-Clause", "gyscos/zstd-rs",
        "3ba9bc99e92a4ecce04f6fff0d7a3e86337f8c17", "zstd-safe/zstd-sys/LICENSE.BSD-2-Clause")
 for path in ("LICENSE-MIT", "LICENSE-APACHE"):

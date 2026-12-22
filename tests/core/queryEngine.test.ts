@@ -22,7 +22,7 @@ function ok(overrides: Partial<QueryRequest> = {}) {
   const input = request(overrides);
   const run = executeQuery(input);
   assert.equal(run.status, "ok", run.diagnostics.join("\n"));
-  assert.equal(run.engineVersion, "55.2.0");
+  assert.equal(run.engineVersion, "56.0.0");
   assert.equal(run.version, 1);
   assert.deepEqual(run.request, input);
   assert.notEqual(run.request.settings, input.settings);
@@ -167,7 +167,7 @@ test("aligned Bike ranges avoid repartitioning without changing results", () => 
       ok({ ...query, action: "explain" }).physicalPlan!,
       ok({ ...query, action: "analyze" }).measuredPlan!,
     ]) {
-      assert.match(plan, /ordering_mode=Sorted/);
+      assert.match(plan, /group_clustering_mode=Full/);
       assert.doesNotMatch(plan, /RepartitionExec/);
     }
   }
@@ -230,6 +230,20 @@ test("preview bounds never become SQL LIMIT or drop root partitions", () => {
     assert.equal(preview.result!.totalRows, 3);
     assert.equal(preview.result!.rows.length, previewRows);
     assert.equal(preview.result!.truncated, previewRows < 3);
+  }
+});
+
+test("optimizer hints match actual DataFusion 56 session defaults", () => {
+  const defaults = {
+    hash_join_single_partition_threshold: "4194304",
+    hash_join_single_partition_threshold_rows: "131072",
+    subset_repartition_threshold: "4",
+    preserve_file_partitions: "0",
+    enable_round_robin_repartition: "true",
+  };
+  for (const [name, value] of Object.entries(defaults)) {
+    const key = `datafusion.optimizer.${name}`;
+    assert.deepEqual(ok({ sql: `SHOW ${key}` }).result!.rows, [[key, value]]);
   }
 });
 

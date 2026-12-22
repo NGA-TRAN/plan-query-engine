@@ -12,13 +12,17 @@ import {
 const crates = collectCrates();
 
 test("collects notices for the WASM target, including bundled works", () => {
-  assert.equal(crates.filter((c) => c.runtime).length, 177);
-  assert.equal(crates.length, 215);
+  assert.equal(crates.filter((c) => c.runtime).length, 178);
+  assert.equal(crates.length, 216);
+  const flatbuffers = crates.find((c) => c.name === "flatbuffers");
+  assert.doesNotMatch(flatbuffers.files[0].text, /arrow-array\/src/);
   const { text, inventory } = renderNotices(crates, []);
   for (const marker of [
     "Oliver Margetts",
     "Apache DataFusion",
     "Apache Arrow Object Store",
+    "The humantime Developers",
+    "arrow-array/src/delta.rs: MIT",
     "UNICODE LICENSE V3",
     "src/unicode_tables/LICENSE-UNICODE",
     "tz/LICENSE",
@@ -45,9 +49,9 @@ test("generates third-party notices with complete upstream Apache credits", () =
   assert.equal(inventory.supplemental.length, 37);
   assert.doesNotMatch(text, /Nga Tran|Ben Bellick|plan-query-engine/);
   for (const name of [
-    "apache-datafusion-55.2.0-NOTICE.txt",
-    "apache-arrow-rust-59.2.0-NOTICE.txt",
-    "apache-object_store-0.13.2-NOTICE.txt",
+    "apache-datafusion-56.0.0-NOTICE.txt",
+    "apache-arrow-rust-60.2.0-NOTICE.txt",
+    "apache-object_store-0.14.3-NOTICE.txt",
   ]) {
     const file = new URL(`./supplemental/${name}`, import.meta.url);
     assert.ok(text.includes(readFileSync(file, "utf8")), name);

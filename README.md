@@ -95,9 +95,13 @@ const settings = {
 };
 ```
 
-With DataFusion 55.2.0 these two examples use sorted, single-stage
-aggregations without an intervening repartition. The join example uses a
-partitioned join. This is not a guarantee for other keys or queries; see
+With DataFusion 56.0.0 both examples keep the four partitions without
+an intervening sort or repartition. Look for `mode=SinglePartitioned`
+and `group_clustering_mode=Full` on the hourly aggregate. In the no-join
+example the second aggregate is also fully clustered. With the partitioned
+join, the aggregate above the join reports `Partial([0])`: the input is
+clustered by station ID, the first grouping key. This is still a single-stage
+aggregate, not a partial/final pair. See
 [the plan checks](tools/check-bike-range.mjs) for a composite-key counterexample.
 
 ## License

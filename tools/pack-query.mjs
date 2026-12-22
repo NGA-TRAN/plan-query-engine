@@ -79,7 +79,7 @@ export async function buildPrivateBundle(tmp) {
     writeFile(join(out, file), JSON.stringify(data, null, 2) + "\n");
   await json("manifest.json", {
     apiVersion: 1,
-    datafusion: "55.2.0",
+    datafusion: "56.0.0",
     datasets: [
       { id: "tiny-shop", version: "1" },
       { id: "bike-share", version: "1" },

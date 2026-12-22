@@ -97,7 +97,7 @@ test("loads DataFusion lazily and reuses one worker for Tiny shop Run, Explain a
   const run = await execute(shop("run"));
   expect(run).toMatchObject({
     status: "ok",
-    engineVersion: "55.2.0",
+    engineVersion: "56.0.0",
     result: {
       rows: [
         ["pro", "5", "220"],

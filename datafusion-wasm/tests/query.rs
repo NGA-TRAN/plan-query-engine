@@ -33,7 +33,7 @@ fn run_explain_and_analyze_return_distinct_payloads() {
     assert_eq!(run["status"], "ok", "{run}");
     assert_eq!(run["request"], input);
     assert_eq!(run["version"], 1);
-    assert_eq!(run["engineVersion"], "55.2.0");
+    assert_eq!(run["engineVersion"], "56.0.0");
     assert_eq!(run["result"]["rows"], json!([["1"]]));
     assert_eq!(run["result"]["totalRows"], 2);
     assert_eq!(run["result"]["truncated"], true);

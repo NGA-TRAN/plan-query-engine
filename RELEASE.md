@@ -19,7 +19,7 @@ not `dist/package/`. It then changes **only the scratch build**:
 
 - `package.json`: `private: false`, same version as the root and lockfile.
 - `manifest.json`: add that `version` and `distribution: "public"`. Retain
-  API v1, DataFusion 55.2.0 and Tiny shop then Bike share, both v1.
+  API v1, DataFusion 56.0.0 and Tiny shop then Bike share, both v1.
 
 It packs offline with lifecycle scripts disabled and checks every member byte,
 including raw `LICENSE` and combined `NOTICE`. Both archives must be flat

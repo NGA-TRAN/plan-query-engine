@@ -20,7 +20,7 @@ import { buildPrivateBundle } from "./pack-query.mjs";
 // fixture (including the version) against the consuming host's contract.
 const pkg = {
   name: "plan-query-engine",
-  version: "0.1.0-alpha.0",
+  version: "0.1.0-alpha.1",
   license: "Apache-2.0",
   repository: "github:NGA-TRAN/plan-query-engine",
   private: true,
@@ -41,7 +41,7 @@ const pkg = {
 };
 const manifest = {
   apiVersion: 1,
-  datafusion: "55.2.0",
+  datafusion: "56.0.0",
   datasets: [
     { id: "tiny-shop", version: "1" },
     { id: "bike-share", version: "1" },
