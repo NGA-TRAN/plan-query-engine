@@ -45,15 +45,13 @@ values for the five supported settings before changing expectations. Check
 the package version, manifest, upstream notices and host compatibility
 separately; never use a floating version or publish from the upgrade PR.
 
-Run `npm run ci:local` and the offline rehearsal below. Confirm all presets
+Run `npm run ci:local`, which includes offline packaging checks. Confirm all presets
 match native results and the range samples still avoid repartitioning.
 Verify the host's displayed defaults and exported diagrams with the new
 private package before proposing a release.
 
 ## Before a first release
 
-After the private build, follow the [local rehearsal and release checklist](RELEASE.md).
-The rehearsal is separate from `npm test` because it needs the built archive.
-Source visibility and npm publication require separate approvals. Both npm
-manifests remain private, Cargo publishing is disabled and there is no release
-workflow.
+Follow the [release checklist](RELEASE.md). The source root and default npm
+build remain private to npm. Only the separately built release candidate is
+publishable. Cargo publishing is disabled. No workflow publishes to npm.
