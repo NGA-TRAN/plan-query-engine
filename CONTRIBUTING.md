@@ -37,14 +37,8 @@ inventory hashes. Test both ordinary and range layouts when altering datasets.
 
 ## Before a first release
 
-Source visibility and package publication are separate maintainer decisions.
-Review the entire Git history, contributor rights, sample data and queries,
-third-party terms, generated JS/WASM, and package file list. Re-run CI from
-a clean checkout. Confirm that host builds preserve the runtime assets and
-license links, load on demand and support upgrade and rollback. Turn on
-server-side branch protection and secret scanning when supported.
-
-Both npm manifests are private and Cargo publishing is disabled. There is
-no release workflow. A future public release needs an explicit review of
-the package name, version, npm trusted publishing, provenance and release
-permissions. Do not put publishing tokens in the repository.
+After the private build, follow the [local rehearsal and release checklist](RELEASE.md).
+The rehearsal is separate from `npm test` because it needs the built archive.
+Source visibility and npm publication require separate approvals. Both npm
+manifests remain private, Cargo publishing is disabled and there is no release
+workflow.
