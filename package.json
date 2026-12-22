@@ -15,6 +15,7 @@
   "scripts": {
     "build:wasm": "node tools/build-wasm.mjs",
     "build": "npm run build:wasm && npm run pack:query",
+    "build:release": "npm run build && node tools/pack-query.mjs --candidate",
     "pack:query": "node tools/pack-query.mjs",
     "test": "node --test tests/core/*.test.ts tools/query-notices/generate.test.mjs",
     "test:browser": "playwright test tests/browser --workers=1",

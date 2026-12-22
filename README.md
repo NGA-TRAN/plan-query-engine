@@ -4,8 +4,9 @@ Run SQL in a browser and inspect the resulting Apache DataFusion physical
 plan. The engine runs in a dedicated Web Worker using WebAssembly. SQL and
 results stay in the browser; no database server is required.
 
-**Private preview.** This package is not published on npm. This is an
-independent project, not an Apache Software Foundation distribution.
+**Alpha.** This is an independent open-source project, not an Apache
+Software Foundation distribution. The default build produces a local
+preview. See [release checks](RELEASE.md) for the separate npm artifact.
 
 ## Build locally
 

@@ -1,37 +1,42 @@
-# Release rehearsal and checklist
+# Release candidate and checklist
 
-**Private preview. No release authorized.** Source visibility, npm distribution
-and adoption by a host are separate decisions. This repository has no publishing
-workflow. Keep the source package private and Cargo publishing disabled.
+Source visibility, npm distribution and adoption by a host are separate
+decisions. This repository has no publishing workflow. Keep the root npm
+manifest private and Cargo publishing disabled.
 
 ## Local only
 
-Start with a [successful private build](README.md#build-locally) and its
-installed dependencies, cached Cargo sources and generated WASM. From the root:
+Use the [build prerequisites](README.md#build-locally) and a clean, reviewed
+commit. The following rebuilds WASM and creates two archives without
+publishing. `npm run ci:local` also runs these packaging checks.
 
 ```sh
-volta run --node 24.21.0 node --test tools/rehearse-release.test.mjs
+volta run --node 24.21.0 npm run build:release
 ```
 
-The test rebuilds the JS, declarations and notices using the existing WASM
-and bindings. It compares all ten files against the actual private `.tgz`,
-not `dist/package/`. It then changes **only the scratch build**:
+Only `dist/candidate/plan-query-engine-<version>.tgz` is a release
+candidate. Never publish the root, `dist/package/` or the preview archive
+directly under `dist/`. The candidate is built separately, not by editing
+the preview. Only two metadata files should differ:
 
 - `package.json`: `private: false`, same version as the root and lockfile.
 - `manifest.json`: add that `version` and `distribution: "public"`. Retain
   API v1, DataFusion 56.0.0 and Tiny shop then Bike share, both v1.
 
-It packs offline with lifecycle scripts disabled and checks every member byte,
+The packer runs offline with lifecycle scripts disabled. The verification
+test rebuilds the JS, declarations and notices using the same WASM and
+bindings. It checks every member byte of both archives against that build,
 including raw `LICENSE` and combined `NOTICE`. Both archives must be flat
 POSIX ustar under `package/`, with ten nonempty regular files, at most 64 MiB
 compressed and 96 MiB expanded. A stale archive, metadata drift or extra
 member fails the test. Review the test fixture when changing versions.
 
-The draft and npm cache live in a unique ignored `.local/rehearsal-*`
-directory removed on success or failure. After a hard interruption, discard
-any leftover rehearsal directory. Never ship a scratch file or relabel a
-private preview. This test neither rebuilds Rust nor verifies rights, registry
-access, provenance, browser behavior or host integration.
+Use only output from a successful command. Record the printed SHA-256
+values for the candidate, LICENSE and NOTICE. Repeat the comparison with
+`node --test tools/rehearse-release.test.mjs` after a download. It expects
+the downloaded archive at the candidate path and the original local preview.
+Packaging tests do not verify rights, registry access, provenance, browser
+behavior or host integration.
 
 ## Maintainer gates for a future release
 

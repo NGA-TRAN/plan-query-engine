@@ -1,20 +1,11 @@
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
-import { execFileSync } from "node:child_process";
-import {
-  lstat,
-  mkdir,
-  mkdtemp,
-  readFile,
-  readdir,
-  rm,
-  writeFile,
-} from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { TextDecoder } from "node:util";
 import { gunzipSync } from "node:zlib";
-import { buildPrivateBundle } from "./pack-query.mjs";
+import { buildBundle } from "./pack-query.mjs";
 
 // Deliberately independent of the packer's defaults. Review changes to this
 // fixture (including the version) against the consuming host's contract.
@@ -165,7 +156,7 @@ async function checkPrivateBuild(dir) {
   return expected;
 }
 
-test("rehearse the host's public npm layout without publishing", async (t) => {
+test("verify the actual npm candidate against a fresh private build", async (t) => {
   const root = JSON.parse(await readFile("package.json", "utf8"));
   const lock = JSON.parse(await readFile("package-lock.json", "utf8"));
   assert.equal(root.private, true);
@@ -178,36 +169,20 @@ test("rehearse the host's public npm layout without publishing", async (t) => {
   assert.ok((await lstat(".local")).isDirectory());
   const tmp = await mkdtemp(".local/rehearsal-");
   try {
-    const dir = await buildPrivateBundle(tmp);
+    const dir = await buildBundle(tmp);
     const expected = await checkPrivateBuild(dir);
     const preview = await readTar(join("dist", filename));
     checkTar(preview, expected);
 
-    // Only the fresh scratch build changes, never dist or an extracted preview.
+    // Independently compare the actual release tarball, not an edited preview.
+    // The two metadata files are the only allowed differences.
     const draft = new Map(expected);
     draft.set("package.json", json({ ...pkg, private: false }));
     draft.set(
       "manifest.json",
       json({ ...manifest, version: pkg.version, distribution: "public" }),
     );
-    for (const key of ["manifest.json", "package.json"]) {
-      await writeFile(join(dir, key), draft.get(key));
-    }
-    execFileSync(
-      "npm",
-      [
-        "pack",
-        "--offline",
-        "--ignore-scripts",
-        "--cache",
-        resolve(tmp, "cache"),
-        "--pack-destination",
-        resolve(tmp),
-        "--silent",
-      ],
-      { cwd: dir },
-    );
-    const archive = await readTar(join(tmp, filename));
+    const archive = await readTar(join("dist", "candidate", filename));
     const packed = checkTar(archive, draft);
     checkPublicMetadata(packed);
 
