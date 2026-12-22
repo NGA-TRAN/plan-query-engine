@@ -1,0 +1,12 @@
+/node_modules/
+/dist/
+/public/datafusion/
+/.local/
+/test-results/
+/playwright-report/
+/datafusion-wasm/target/
+*.tgz
+*.wasm
+*.log
+.env*
+.DS_Store

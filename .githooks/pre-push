@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+export PATH="$PWD/.local:$PATH"
+while read -r local_ref local_oid remote_ref remote_oid; do
+  if [ "$remote_ref" = refs/heads/main ] && [ "$remote_oid" != 0000000000000000000000000000000000000000 ]; then
+    echo "Open a pull request instead of pushing directly to main." >&2
+    exit 1
+  fi
+  if [ "$local_ref" != '(delete)' ]; then
+    gitleaks git --log-opts="$local_oid" --redact --no-banner
+  fi
+done

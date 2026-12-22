@@ -1,0 +1,36 @@
+{
+  "name": "plan-query-engine",
+  "version": "0.1.0-alpha.0",
+  "description": "Run SQL in the browser and inspect physical plans using Apache DataFusion and WebAssembly",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "repository": "github:NGA-TRAN/plan-query-engine",
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "volta": {
+    "node": "24.21.0"
+  },
+  "scripts": {
+    "build:wasm": "node tools/build-wasm.mjs",
+    "build": "npm run build:wasm && npm run pack:query",
+    "pack:query": "node tools/pack-query.mjs",
+    "test": "node --test tests/core/*.test.ts tools/query-notices/generate.test.mjs",
+    "test:browser": "playwright test tests/browser --workers=1",
+    "lint": "eslint src tests tools",
+    "type-check": "tsc --noEmit",
+    "format:check": "prettier --check src tests tools/*.mjs",
+    "ci:local": "bash tools/ci-local.sh"
+  },
+  "devDependencies": {
+    "@eslint/js": "9.39.5",
+    "@playwright/test": "1.63.0",
+    "@types/node": "24.19.2",
+    "eslint": "9.39.5",
+    "prettier": "3.9.9",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.74.0",
+    "vite": "7.3.8"
+  }
+}

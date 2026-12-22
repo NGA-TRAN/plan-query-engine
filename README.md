@@ -1,0 +1,107 @@
+# Plan Query Engine
+
+Run SQL in a browser and inspect the resulting Apache DataFusion physical
+plan. The engine runs in a dedicated Web Worker using WebAssembly. SQL and
+results stay in the browser; no database server is required.
+
+**Private preview.** This package is not published on npm. This is an
+independent project, not an Apache Software Foundation distribution.
+
+## Build locally
+
+Use Node 24.21.0, rustup, a wasm-capable clang and `llvm-ar`. The Rust
+toolchain and target are pinned in `datafusion-wasm/rust-toolchain.toml`.
+
+```sh
+npm ci --ignore-scripts
+(
+  cd datafusion-wasm
+  sh build.sh --check
+  cargo install --locked --version 0.2.100 --bin wasm-bindgen --root ../.local/wasm-tools wasm-bindgen-cli
+)
+npm run build
+```
+
+This creates a private `.tgz` in `dist/` and verifies its extracted contents
+in `dist/package/`. For troubleshooting see [the Rust build](datafusion-wasm/README.md).
+See [Contributing](CONTRIBUTING.md) for CI and browser tests.
+
+## Use the browser module
+
+Serve `index.js`, `worker.js`, `plan_query_engine.js` and
+`plan_query_engine_bg.wasm` together from the same origin as the app. Keep
+their filenames and relative paths intact. Serve WASM as `application/wasm`
+and JS as `text/javascript`. Make the package's `LICENSE` and `NOTICE`
+available alongside them. For example, with these files under `/engine/`:
+
+```js
+import { createQueryEngine, listDatasets } from "/engine/index.js";
+
+const shop = listDatasets().find(({ dataset }) => dataset.id === "tiny-shop");
+console.log(shop.tables); // schemas, row counts, partition sizes and preview rows
+const engine = createQueryEngine();
+try {
+  const run = await engine.execute({
+    version: 1,
+    id: "orders-1",
+    action: "run",
+    dataset: shop.dataset,
+    sql: "SELECT COUNT(*) AS orders FROM orders",
+    settings: { targetPartitions: 2, batchSize: 1024 },
+    previewRows: 10,
+  });
+  if (run.status !== "ok") throw new Error(run.diagnostics.join("\n"));
+  console.log(run.result.rows); // [["8"]]
+  console.log(run.physicalPlan);
+} finally {
+  engine.dispose();
+}
+```
+
+`listDatasets()` does not load WASM. Pick a sample from `presets` or write a
+single read-only statement. **Tiny shop** has orders and users. **Bike share**
+has 16,384 rides, 24 stations, three passes and four neighborhoods. Both
+datasets are synthetic and versioned. See the [v1 types](src/core/queryApi.ts).
+
+- `run` executes the query, returning its physical plan and a result preview.
+  Values are strings or SQL `null`, in field order. The engine drains the
+  output even when the preview is truncated.
+- `explain` returns logical and physical plans without executing the query.
+- `analyze` runs once and returns the physical plan with measured metrics.
+  A plan does not describe event order or actual worker placement.
+
+Each engine handles one request at a time. Use unique request IDs. Call
+`engine.cancel(id)` to terminate active work or `engine.dispose()` when
+finished. A timeout or cancellation discards the worker. The next request
+on a non-disposed engine creates a fresh worker.
+
+## Range-partitioned examples
+
+For Bike share, select `hourly-peak` or `hourly-peak-join` from `presets`.
+Use these settings to compare with the same SQL and `rangeLayout: false`:
+
+```js
+const settings = {
+  targetPartitions: 4,
+  batchSize: 1024,
+  rangeLayout: true,
+  optimizer: {
+    hash_join_single_partition_threshold: 0,
+    hash_join_single_partition_threshold_rows: 0,
+    subset_repartition_threshold: 0,
+    preserve_file_partitions: 1,
+    enable_round_robin_repartition: false,
+  },
+};
+```
+
+With DataFusion 55.2.0 these two examples use sorted, single-stage
+aggregations without an intervening repartition. The join example uses a
+partitioned join. This is not a guarantee for other keys or queries; see
+[the plan checks](tools/check-bike-range.mjs) for a composite-key counterexample.
+
+## License
+
+Apache-2.0 for this project's code. See [LICENSE](LICENSE), [NOTICE](NOTICE)
+and the [third-party notice inventory](tools/query-notices/README.md).
+Dependencies retain their own terms. The package carries the combined notices.

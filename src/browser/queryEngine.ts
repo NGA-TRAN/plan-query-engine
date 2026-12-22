@@ -1,0 +1,201 @@
+import type { Engine, QueryRequest, QueryRun } from "../core/queryApi.ts";
+
+export type QueryJob = {
+  request: QueryRequest;
+  bindingsUrl: string;
+  wasmUrl: string;
+};
+export type QueryReply = QueryRun | { id: string; failure: "init" | "execute" };
+
+/** Small port for tests and hosts supplying a separately packaged worker. */
+export type QueryWorker = {
+  onmessage: ((event: MessageEvent<QueryReply>) => void) | null;
+  onerror: ((event: ErrorEvent) => void) | null;
+  onmessageerror: ((event: MessageEvent) => void) | null;
+  postMessage(job: QueryJob): void;
+  terminate(): void;
+};
+
+type Options = {
+  /** Trusted deployment configuration only, never query or URL parameters. */
+  bindingsUrl?: string;
+  wasmUrl?: string;
+  timeoutMs?: number;
+  createWorker?: () => QueryWorker;
+};
+
+function browserWorker() {
+  return new Worker(new URL("./query.worker.ts", import.meta.url), {
+    type: "module",
+  });
+}
+
+function asset(path: string) {
+  const url = new URL(path, location.href);
+  if (
+    url.origin !== location.origin ||
+    !["https:", "http:"].includes(url.protocol) ||
+    url.username ||
+    url.password
+  ) {
+    throw new Error("Expected a same-origin query engine asset.");
+  }
+  return url.href;
+}
+
+function snapshot(input: QueryRequest): QueryRequest {
+  const { version, id, action, sql, dataset, settings, previewRows } = input;
+  return Object.freeze({
+    version,
+    id,
+    action,
+    sql,
+    previewRows,
+    dataset: Object.freeze({ id: dataset.id, version: dataset.version }),
+    settings: Object.freeze({
+      targetPartitions: settings.targetPartitions,
+      batchSize: settings.batchSize,
+      ...(settings.rangeLayout !== undefined && {
+        rangeLayout: settings.rangeLayout,
+      }),
+      ...(settings.optimizer && {
+        optimizer: Object.freeze({ ...settings.optimizer }),
+      }),
+    }),
+  });
+}
+
+function failure(
+  request: QueryRequest,
+  message: string,
+  status: "error" | "cancelled" = "error",
+): QueryRun {
+  return {
+    version: 1,
+    request,
+    engineVersion: "unknown",
+    status,
+    diagnostics: [message],
+  };
+}
+
+/**
+ * One active request per engine. Concurrent calls resolve with a busy error;
+ * nothing is queued or implicitly cancelled. IDs must be unique per invocation.
+ * The deadline includes initial loading. Dispose when the owner is destroyed.
+ */
+export function createQueryEngine({
+  bindingsUrl = "datafusion/plan_query_engine.js",
+  wasmUrl = "datafusion/plan_query_engine_bg.wasm",
+  timeoutMs = 30_000,
+  createWorker = browserWorker,
+}: Options = {}): Engine {
+  if (
+    !Number.isInteger(timeoutMs) ||
+    timeoutMs < 1 ||
+    timeoutMs > 2_147_483_647
+  ) {
+    throw new RangeError("Expected a positive 32-bit timeout in milliseconds.");
+  }
+
+  let worker: QueryWorker | undefined;
+  let disposed = false;
+  let active:
+    | {
+        request: QueryRequest;
+        timer: ReturnType<typeof setTimeout>;
+        resolve: (run: QueryRun) => void;
+      }
+    | undefined;
+
+  function finish(run: QueryRun) {
+    if (!active) return;
+    clearTimeout(active.timer);
+    active.resolve(run);
+    active = undefined;
+  }
+
+  // Synchronous WASM cannot handle a cancel message while executing.
+  function stop(message: string, status: "error" | "cancelled" = "error") {
+    if (worker) {
+      worker.onmessage = worker.onerror = worker.onmessageerror = null;
+      worker.terminate();
+      worker = undefined;
+    }
+    if (active) finish(failure(active.request, message, status));
+  }
+
+  function start() {
+    const instance = createWorker();
+    const invalidReply = () => {
+      if (worker === instance)
+        stop("Could not read the query worker response.");
+    };
+    instance.onmessage = ({ data }) => {
+      if (worker !== instance || !active) return;
+      if (!data || typeof data !== "object") return invalidReply();
+      const { request } = active;
+      if ("failure" in data) {
+        if (data.id !== request.id) return;
+        stop(
+          data.failure === "init"
+            ? "Could not initialize DataFusion. Check the bindings and WASM assets."
+            : "DataFusion execution failed in the query worker.",
+        );
+      } else if (
+        data.version !== 1 ||
+        typeof data.request?.id !== "string" ||
+        typeof data.engineVersion !== "string" ||
+        !["ok", "error", "cancelled"].includes(data.status) ||
+        !Array.isArray(data.diagnostics)
+      ) {
+        invalidReply();
+      } else if (data.request.id === request.id) {
+        finish({ ...data, request });
+      }
+    };
+    instance.onerror = (event) => {
+      event.preventDefault();
+      if (worker === instance) stop("The query worker failed.");
+    };
+    instance.onmessageerror = invalidReply;
+    return instance;
+  }
+
+  return {
+    async execute(input) {
+      const request = snapshot(input);
+      if (disposed) return failure(request, "Query engine is disposed.");
+      if (active)
+        return failure(
+          request,
+          "Query engine is busy. Wait or cancel the active query.",
+        );
+
+      return new Promise<QueryRun>((resolve) => {
+        const timer = setTimeout(() => stop("Query timed out."), timeoutMs);
+        active = { request, resolve, timer };
+        try {
+          const job = {
+            request,
+            bindingsUrl: asset(bindingsUrl),
+            wasmUrl: asset(wasmUrl),
+          };
+          worker ??= start();
+          worker.postMessage(job);
+        } catch {
+          stop(
+            "Could not start the query. Check worker access and same-origin assets.",
+          );
+        }
+      });
+    },
+    cancel(id) {
+      if (active?.request.id === id) stop("Query cancelled.", "cancelled");
+    },
+    dispose() {
+      disposed = true;
+      stop("Query engine disposed.", "cancelled");
+    },
+  };
+}

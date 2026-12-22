@@ -1,0 +1,17 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule: { interval: monthly }
+    groups:
+      tooling:
+        patterns: ["*"]
+  - package-ecosystem: cargo
+    directory: /datafusion-wasm
+    schedule: { interval: monthly }
+    groups:
+      datafusion:
+        patterns: ["datafusion*", "arrow*"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: monthly }

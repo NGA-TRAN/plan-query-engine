@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+export PATH="$PWD/.local:$PATH"
+exec gitleaks git --staged --redact --no-banner

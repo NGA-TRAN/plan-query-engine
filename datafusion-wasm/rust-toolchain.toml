@@ -1,0 +1,7 @@
+# rustup installs this toolchain and target on the first cargo command here,
+# locally and in CI.
+[toolchain]
+channel = "1.100.0"
+targets = ["wasm32-unknown-unknown"]
+components = ["clippy", "rustfmt"]
+profile = "minimal"
