@@ -39,6 +39,35 @@ the downloaded archive at the candidate path and the original local preview.
 Packaging tests do not verify rights, registry access, provenance, browser
 behavior or host integration.
 
+## Optional TPC-H teaching dataset — on hold
+
+2026-12-28: no written permission recorded. This does **not** block releases
+of Tiny shop and Bike share. Keep the [local prototype](https://github.com/NGA-TRAN/plan_sim/blob/main/docs/DATASETS.md#local-ipc-evaluation-only)
+and its generated files, previews and adapted queries out of the public package.
+
+The goal is to teach how a query optimizer chooses a physical plan, not to
+score systems or publish performance comparisons. Learners can follow rows
+through filters, joins and aggregates, then hold SQL and rows constant while
+changing data layout or one optimizer setting. For example, compare the
+[Bike share plans](README.md#range-partitioned-examples): when do partition
+boundaries avoid a shuffle? When can sorted or clustered input let an
+aggregate emit completed groups without buffering the entire input? Check
+that results agree and explain any remaining sorts or repartitions. A plan
+alone does not establish when output actually arrived.
+
+- [ ] Ask [TPC](mailto:info@tpc.org) for written permission to use the name
+  for this educational workload. Confirm separately whether we may distribute
+  scale 0.001 generated data, previews and adapted Q1, Q3 and Q6 via GitHub,
+  npm and the hosted visualizer, including downstream reuse. Record the date
+  sent and a private correspondence reference here.
+- [ ] Record the decision, scope, attribution and restrictions. Check the
+  “Derived from” wording and required non-comparability disclaimer against
+  [TPC Policies §§8.1.4–5](https://www.tpc.org/TPC_Documents_Current_Versions/pdf/Policies_v6.20.0.pdf#page=58).
+  The generator's license alone does not settle these questions.
+- [ ] Only after clearance, register the approved dataset and presets,
+  check typed results against native DataFusion and review any change to
+  package exclusions. Generic Arrow IPC support is independent of this approval.
+
 ## Maintainer gates for a future release
 
 - [ ] **Before opening the source:** review all history, branches and tags
