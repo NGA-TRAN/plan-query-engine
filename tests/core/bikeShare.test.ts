@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { listDatasets, type QueryRequest } from "../../src/browser/index.ts";
 import { queryExecutor } from "../../src/core/queryEngine.ts";
+import { registry } from "../../src/datasets/catalog.ts";
 import {
   bikeShareTables,
   describeBikeRanges,
@@ -120,9 +121,15 @@ test("only matching Bike queries generate rows, once per layout per worker", () 
   const execute = queryExecutor(
     (_request, tables) =>
       JSON.stringify({ names: Object.keys(JSON.parse(tables)).sort() }),
-    (range) => {
-      calls.push(range);
-      return bikeShareTables(range);
+    {
+      ...registry,
+      bikeShare: {
+        ...registry.bikeShare,
+        load(range) {
+          calls.push(range);
+          return bikeShareTables(range);
+        },
+      },
     },
   );
   function run(dataset: QueryRequest["dataset"], rangeLayout = false) {
@@ -137,8 +144,8 @@ test("only matching Bike queries generate rows, once per layout per worker", () 
     });
   }
   assert.deepEqual(run(tiny), { names: ["orders", "users"] });
-  run({ ...bike, version: "2" });
-  run({ ...bike, id: "other" });
+  assert.deepEqual(run({ ...bike, version: "2" }), { names: [] });
+  assert.deepEqual(run({ ...bike, id: "other" }), { names: [] });
   assert.deepEqual(calls, []);
   const first = run(bike);
   assert.deepEqual(first, {

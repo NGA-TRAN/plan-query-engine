@@ -5,9 +5,33 @@ import {
   TINY_SHOP_TABLES,
 } from "../../src/datasets/tinyShop.ts";
 import { apiVersion, listDatasets } from "../../src/browser/index.ts";
+import builtins from "../../src/datasets/builtins.json" with { type: "json" };
+import { registry } from "../../src/datasets/catalog.ts";
 import { describeInlineTable } from "../../src/datasets/manifest.ts";
 
 const tiny = { id: "tiny-shop", version: "1" };
+
+test("every registered loader and manifest matches the embedded table contract", () => {
+  const ids = new Set<string>();
+  for (const key of Object.keys(registry) as (keyof typeof registry)[]) {
+    const spec = builtins[key];
+    const source = registry[key];
+    const manifest = source.manifest();
+    assert.ok(!ids.has(spec.dataset.id));
+    ids.add(spec.dataset.id);
+    assert.deepEqual(source.dataset, spec.dataset);
+    assert.deepEqual(manifest.dataset, spec.dataset);
+    assert.deepEqual(
+      manifest.tables.map((t) => t.name),
+      spec.tables,
+    );
+    assert.deepEqual(Object.keys(source.load(false)), spec.tables);
+    assert.equal(!!manifest.rangeTables, "rangeLayout" in spec);
+    if (manifest.rangeTables) {
+      assert.deepEqual(Object.keys(source.load(true)), spec.tables);
+    }
+  }
+});
 
 test("the public catalog supplies both inline datasets and Tiny shop presets", () => {
   assert.equal(apiVersion, 1);

@@ -1,5 +1,11 @@
 // Standalone data contract, also emitted as declarations for local consumers.
 export type DatasetRef = { id: string; version: string };
+/** Trusted Arrow IPC files in input partition order, one file per partition. */
+export type IpcDataset = {
+  dataset: DatasetRef;
+  tables: Record<string, readonly Uint8Array[]>;
+};
+export type EngineOptions = { ipcDatasets?: readonly IpcDataset[] };
 export type Field = { name: string; type: string; nullable: boolean };
 export type OptimizerSettings = {
   hash_join_single_partition_threshold?: number;

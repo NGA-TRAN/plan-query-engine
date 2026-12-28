@@ -1,9 +1,10 @@
+import { execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { createReadStream } from "node:fs";
 import { createServer } from "node:http";
 import { expect, test, type Page } from "@playwright/test";
 import { TINY_SHOP_PRESETS } from "../../src/datasets/tinyShop.ts";
-import type { QueryRequest } from "../../src/core/queryApi.ts";
+import type { QueryRequest, QueryRun } from "../../src/core/queryApi.ts";
 
 // Test the unpacked npm archive under a nested deployment path, not Vite's
 // source loader. Only expose the four runtime files on a temporary port.
@@ -128,6 +129,92 @@ test("loads DataFusion lazily and reuses one worker for Tiny shop Run, Explain a
     "/app/engine/plan_query_engine.js",
     "/app/engine/plan_query_engine_bg.wasm",
   ]);
+});
+
+test("registered IPC partitions match native DataFusion and stay local to their engine", async ({
+  page,
+}) => {
+  const fixture: { sales: number[][]; shops: number[][]; native: QueryRun } =
+    JSON.parse(
+      execFileSync(
+        "cargo",
+        ["run", "--locked", "--quiet", "--example", "arrow"],
+        {
+          cwd: "datafusion-wasm",
+          encoding: "utf8",
+          env: { ...process.env, CARGO_PROFILE_DEV_DEBUG: "0" },
+        },
+      ),
+    );
+  const { native } = fixture;
+  const { execute: builtinsOnly } = await openEngine(page);
+  expect((await builtinsOnly(native.request)).status).toBe("error");
+  const engine = await page.evaluateHandle(
+    async ({ url, sales, shops, dataset }) => {
+      const { createQueryEngine }: typeof import("../../src/browser/index.ts") =
+        await import(url);
+      const files = sales.map((data) => new Uint8Array(data));
+      const ids = new Uint8Array(shops[0]);
+      const controller = createQueryEngine({
+        ipcDatasets: [
+          { dataset, tables: { sales: files, shops: [ids] } },
+          {
+            dataset: { ...dataset, version: "2" },
+            tables: { sales: [files[0], ids] },
+          },
+          {
+            dataset: { ...dataset, version: "3" },
+            tables: { sales: [ids.subarray(0, 5)] },
+          },
+        ],
+      });
+      files[0].fill(0);
+      return controller;
+    },
+    {
+      url: new URL("app/engine/index.js", page.url()).href,
+      sales: fixture.sales,
+      shops: fixture.shops,
+      dataset: native.request.dataset,
+    },
+  );
+  let id = 0;
+  const run = (overrides: Partial<QueryRequest> = {}) =>
+    engine.evaluate((controller, request) => controller.execute(request), {
+      ...native.request,
+      ...overrides,
+      id: `ipc-${++id}`,
+    });
+  expect((await run()).result).toEqual(native.result);
+  const explained = await run({ action: "explain" });
+  expect(explained.logicalPlan).toContain("sales");
+  expect(explained.physicalPlan).toContain(
+    "DataSourceExec: partitions=2, partition_sizes=[1, 1]",
+  );
+  expect((await run({ action: "analyze" })).measuredPlan).toContain(
+    "output_rows=",
+  );
+  for (const version of ["2", "3", "unknown"]) {
+    const bad = await run({
+      dataset: { id: "ledger", version },
+      sql: "SELECT * FROM sales",
+    });
+    expect(bad.status).toBe("error");
+    if (version === "2")
+      expect(bad.diagnostics[0]).toContain("Mismatched Arrow schemas");
+  }
+  expect((await run({ sql: "DROP TABLE sales" })).status).toBe("error");
+  expect((await run({ sql: "SELECT * FROM orders" })).status).toBe("error");
+  expect(
+    (await run({ settings: { ...native.request.settings, rangeLayout: true } }))
+      .status,
+  ).toBe("error");
+  expect((await run(shop("switch"))).status).toBe("ok");
+  expect((await run({ previewRows: 1 })).result).toMatchObject({
+    totalRows: 2,
+    truncated: true,
+  });
+  await engine.evaluate((controller) => controller.dispose());
 });
 
 test("the packaged catalog can drive a range join after a Tiny shop query", async ({

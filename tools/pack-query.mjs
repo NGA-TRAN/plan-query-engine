@@ -15,6 +15,7 @@ import { join } from "node:path";
 import process from "node:process";
 import { build } from "vite";
 import { describeBikeRanges } from "../src/datasets/bikeShare.ts";
+import { listDatasets } from "../src/datasets/catalog.ts";
 import { generateNotices } from "./query-notices/generate.mjs";
 
 const { name, version, description, license, repository } = JSON.parse(
@@ -85,10 +86,7 @@ export async function buildBundle(tmp, mode = "private") {
   await json("manifest.json", {
     apiVersion: 1,
     datafusion: "56.0.0",
-    datasets: [
-      { id: "tiny-shop", version: "1" },
-      { id: "bike-share", version: "1" },
-    ],
+    datasets: listDatasets().map(({ dataset }) => dataset),
     ...(candidate ? { version, distribution: "public" } : {}),
   });
   await json("package.json", {

@@ -11,7 +11,17 @@ async function initialize({ bindingsUrl, wasmUrl }: QueryJob) {
     throw new Error("Missing query binding.");
   }
   await bindings.default({ module_or_path: wasmUrl });
-  return queryExecutor(bindings.query_sql);
+  const inline = queryExecutor(bindings.query_sql);
+  return ({ request, ipc }: QueryJob): ReturnType<typeof inline> =>
+    ipc
+      ? JSON.parse(
+          bindings.query_arrow(
+            JSON.stringify(request),
+            ipc.descriptor,
+            ipc.bytes,
+          ),
+        )
+      : inline(request);
 }
 
 let execute: Awaited<ReturnType<typeof initialize>> | undefined;
@@ -19,7 +29,7 @@ self.onmessage = async ({ data }: MessageEvent<QueryJob>) => {
   const { request } = data;
   try {
     execute ??= await initialize(data);
-    const run = execute(request);
+    const run = execute(data);
     if (run.version !== 1 || run.request.id !== request.id) {
       throw new Error("Unexpected query response.");
     }
