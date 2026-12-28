@@ -1,4 +1,5 @@
 import type { TableManifest } from "../core/queryApi.ts";
+import builtins from "./builtins.json" with { type: "json" };
 import {
   describeInlineTable,
   type DataFusionTable,
@@ -162,7 +163,7 @@ export function bikeShareManifest(): DatasetManifest {
       : __BIKE_RANGE_TABLES__;
   return {
     manifestVersion: 1,
-    dataset: { id: "bike-share", version: "1" },
+    dataset: { ...builtins.bikeShare.dataset },
     label: "Bike share",
     rangeTables: structuredClone(rangeTables),
     source: {

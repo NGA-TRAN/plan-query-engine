@@ -67,8 +67,14 @@ fn rejects_writes_and_mismatched_fixtures() {
         error["diagnostics"][0]
             .as_str()
             .unwrap()
-            .contains("tiny-shop")
+            .contains("bike-share")
     );
+    input["dataset"]["id"] = json!("tiny-shop");
+    let mut extra = shop();
+    extra["rides"] = extra["users"].clone();
+    assert_eq!(query(&input, &extra)["status"], "error");
+    input["dataset"]["version"] = json!("2");
+    assert_eq!(query(&input, &tables)["status"], "error");
 }
 
 #[test]

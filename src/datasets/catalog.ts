@@ -1,10 +1,15 @@
-import { bikeShareManifest } from "./bikeShare.ts";
-import { describeInlineTable, type DatasetManifest } from "./manifest.ts";
+import { bikeShareManifest, bikeShareTables } from "./bikeShare.ts";
+import builtins from "./builtins.json" with { type: "json" };
+import {
+  describeInlineTable,
+  type DataFusionTable,
+  type DatasetManifest,
+} from "./manifest.ts";
 import { TINY_SHOP_PRESETS, TINY_SHOP_TABLES } from "./tinyShop.ts";
 
 const tinyShop: DatasetManifest = {
   manifestVersion: 1,
-  dataset: { id: "tiny-shop", version: "1" },
+  dataset: builtins.tinyShop.dataset,
   label: "Tiny shop",
   source: {
     kind: "inline",
@@ -35,6 +40,26 @@ const tinyShop: DatasetManifest = {
   ],
 };
 
+type Registration = {
+  dataset: DatasetManifest["dataset"];
+  manifest: () => DatasetManifest;
+  load: (range: boolean) => Record<string, DataFusionTable>;
+};
+
+// Rust embeds the same version and table contracts independently of SQL.
+export const registry: Record<keyof typeof builtins, Registration> = {
+  tinyShop: {
+    dataset: builtins.tinyShop.dataset,
+    manifest: () => structuredClone(tinyShop),
+    load: () => TINY_SHOP_TABLES,
+  },
+  bikeShare: {
+    dataset: builtins.bikeShare.dataset,
+    manifest: bikeShareManifest,
+    load: bikeShareTables,
+  },
+};
+
 export function listDatasets(): DatasetManifest[] {
-  return [structuredClone(tinyShop), bikeShareManifest()];
+  return Object.values(registry).map(({ manifest }) => manifest());
 }
