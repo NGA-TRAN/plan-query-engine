@@ -1,7 +1,14 @@
-import type { Engine, QueryRequest, QueryRun } from "../core/queryApi.ts";
+import type {
+  Engine,
+  EngineOptions,
+  QueryRequest,
+  QueryRun,
+} from "../core/queryApi.ts";
+import { registerIpcDatasets, type IpcInput } from "../datasets/ipc.ts";
 
 export type QueryJob = {
   request: QueryRequest;
+  ipc?: IpcInput;
   bindingsUrl: string;
   wasmUrl: string;
 };
@@ -16,7 +23,7 @@ export type QueryWorker = {
   terminate(): void;
 };
 
-type Options = {
+type Options = EngineOptions & {
   /** Trusted deployment configuration only, never query or URL parameters. */
   bindingsUrl?: string;
   wasmUrl?: string;
@@ -89,6 +96,7 @@ export function createQueryEngine({
   wasmUrl = "datafusion/plan_query_engine_bg.wasm",
   timeoutMs = 30_000,
   createWorker = browserWorker,
+  ipcDatasets = [],
 }: Options = {}): Engine {
   if (
     !Number.isInteger(timeoutMs) ||
@@ -98,6 +106,7 @@ export function createQueryEngine({
     throw new RangeError("Expected a positive 32-bit timeout in milliseconds.");
   }
 
+  const registered = registerIpcDatasets(ipcDatasets);
   let worker: QueryWorker | undefined;
   let disposed = false;
   let active:
@@ -176,8 +185,11 @@ export function createQueryEngine({
         const timer = setTimeout(() => stop("Query timed out."), timeoutMs);
         active = { request, resolve, timer };
         try {
+          const { id, version } = request.dataset;
+          const ipc = registered.get(JSON.stringify([id, version]));
           const job = {
             request,
+            ...(ipc && { ipc }),
             bindingsUrl: asset(bindingsUrl),
             wasmUrl: asset(wasmUrl),
           };
@@ -195,6 +207,7 @@ export function createQueryEngine({
     },
     dispose() {
       disposed = true;
+      registered.clear();
       stop("Query engine disposed.", "cancelled");
     },
   };

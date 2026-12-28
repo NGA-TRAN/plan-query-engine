@@ -32,12 +32,28 @@ const PREVIEW_BYTES: usize = 1024 * 1024;
 /// Returns a JSON response with either the requested output or diagnostics.
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn query_sql(request: &str, tables: &str) -> String {
-    let request: Value = serde_json::from_str(request).unwrap_or(Value::Null);
     let tables: Value = serde_json::from_str(tables).unwrap_or(Value::Null);
+    query(request, Input::Inline(tables))
+}
+
+/// Execute against host-registered Arrow files, passed separately from SQL.
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen)]
+pub fn query_arrow(request: &str, descriptor: &str, bytes: &[u8]) -> String {
+    let descriptor = serde_json::from_str(descriptor).unwrap_or(Value::Null);
+    query(request, Input::Arrow(descriptor, bytes))
+}
+
+enum Input<'a> {
+    Inline(Value),
+    Arrow(Value, &'a [u8]),
+}
+
+fn query(request: &str, input: Input<'_>) -> String {
+    let request: Value = serde_json::from_str(request).unwrap_or(Value::Null);
     let outcome = tokio::runtime::Builder::new_current_thread()
         .build()
         .map_err(DataFusionError::IoError)
-        .and_then(|runtime| runtime.block_on(execute(&request, &tables)));
+        .and_then(|runtime| runtime.block_on(execute(&request, input)));
     let mut response = match outcome {
         Ok(mut payload) => {
             payload["status"] = json!("ok");
@@ -105,7 +121,7 @@ fn register_inline(
     Ok(())
 }
 
-async fn execute(request: &Value, tables: &Value) -> Result<Value> {
+async fn execute(request: &Value, input: Input<'_>) -> Result<Value> {
     if request["version"] != 1 {
         return plan_err!("Unsupported query request version; expected 1");
     }
@@ -156,7 +172,27 @@ async fn execute(request: &Value, tables: &Value) -> Result<Value> {
         )
         .build_arc()?;
     let ctx = SessionContext::new_with_config_rt(config, runtime);
-    register_inline(&ctx, &request["dataset"], tables, range)?;
+    let dataset = &request["dataset"];
+    match input {
+        Input::Inline(tables) => register_inline(&ctx, dataset, &tables, range)?,
+        Input::Arrow(descriptor, bytes) => {
+            if range {
+                return plan_err!("Arrow files do not declare a range layout");
+            }
+            if ["id", "version"].iter().any(|&key| {
+                dataset[key].as_str().is_none_or(|s| s.trim().is_empty())
+                    || dataset[key] != descriptor["dataset"][key]
+            }) || BUILTINS
+                .as_object()
+                .unwrap()
+                .values()
+                .any(|spec| spec["dataset"]["id"] == dataset["id"])
+            {
+                return plan_err!("Invalid or reserved Arrow dataset reference");
+            }
+            super::arrow_input::register(&ctx, &descriptor["tables"], bytes)?;
+        }
+    }
 
     // DataFusion parses exactly one statement and verifies the logical plan
     // before executing any commands. Catalog SHOW/DESCRIBE are read-only.

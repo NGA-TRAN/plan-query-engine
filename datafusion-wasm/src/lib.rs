@@ -1,7 +1,8 @@
-//! Read-only DataFusion SQL over trusted inline fixtures, for native and browser use.
+//! Read-only DataFusion SQL over trusted inline fixtures or Arrow IPC files.
+mod arrow_input;
 mod bike_range;
 mod query;
-pub use query::query_sql;
+pub use query::{query_arrow, query_sql};
 
 use datafusion::{
     arrow::{

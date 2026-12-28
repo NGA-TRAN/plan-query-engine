@@ -201,9 +201,22 @@ export async function checkTeaching({ asset, wasm, bindings, shop, bike }) {
     const analyzed = await run({ sql, settings, action: "analyze" });
     assert.match(analyzed.measuredPlan, /group_clustering_mode=Full/);
     assert.doesNotMatch(analyzed.measuredPlan, /RepartitionExec/);
-    ranged.push(response);
+    // Same layout and SQL; four partitions no longer meet the threshold.
+    const shuffled = await run({
+      sql,
+      settings: {
+        ...settings,
+        optimizer: { ...optimizer, subset_repartition_threshold: 5 },
+      },
+    });
+    assert.equal(
+      shuffled.physicalPlan.match(/RepartitionExec/g)?.length,
+      join ? 3 : 2,
+    );
+    assert.deepEqual(shuffled.result.rows.sort(), response.result.rows);
+    ranged.push(response, shuffled);
   }
-  assert.equal(ranged.length, 2);
+  assert.equal(ranged.length, 4);
   if (process.env.VERIFY_TEACHING_NATIVE === "true")
     compareNative(bikeShareTables(true), ranged);
   for (const bad of [

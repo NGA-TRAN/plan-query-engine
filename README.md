@@ -83,6 +83,44 @@ Each engine handles one request at a time. Use unique request IDs. Call
 finished. A timeout or cancellation discards the worker. The next request
 on a non-disposed engine creates a fresh worker.
 
+## Register trusted Arrow IPC files
+
+With a build from this checkout, pass complete Arrow IPC **files** (not
+streams) as `Uint8Array` views. Each file supplies one input partition.
+For example, given two files with the same schema and an `amount` column:
+
+```js
+const dataset = { id: "ledger", version: "1" };
+const engine = createQueryEngine({
+  ipcDatasets: [{ dataset, tables: { sales: [firstFile, secondFile] } }],
+});
+try {
+  const run = await engine.execute({
+    version: 1, id: "sum", action: "run", dataset,
+    sql: "SELECT SUM(amount) FROM sales",
+    settings: { targetPartitions: 2, batchSize: 1024 },
+    previewRows: 10,
+  });
+  if (run.status !== "ok") throw new Error(run.diagnostics.join("\n"));
+  console.log(run.result, run.physicalPlan);
+} finally {
+  engine.dispose();
+}
+```
+
+The engine copies files at registration. Only the selected dataset goes
+to the worker, which decodes it for each request. Dates, decimals and large
+integers stay in Arrow until display. Use unique ID/version pairs and
+lowercase table names (`[a-z_][a-z0-9_]*`). Built-in IDs are reserved.
+Registrations belong to one engine; `listDatasets()` lists only the built-ins.
+Invalid registration arguments throw; file and schema errors surface on query.
+
+Use small, trusted inputs only: at most 128 files and 16 MiB of file bytes
+per dataset. These limits do not bound decoded memory. No files are fetched
+by the engine. File boundaries do not declare sorted, clustered or range
+partitioning to the optimizer. Use the validated Bike share example below
+to study those properties.
+
 ## Range-partitioned examples
 
 For Bike share, select `hourly-peak` or `hourly-peak-join` from `presets`.
@@ -111,6 +149,21 @@ join, the aggregate above the join reports `Partial([0])`: the input is
 clustered by station ID, the first grouping key. This is still a single-stage
 aggregate, not a partial/final pair. See
 [the plan checks](https://github.com/NGA-TRAN/plan-query-engine/blob/main/tools/check-bike-range.mjs) for a composite-key counterexample.
+
+To study the optimizer, keep the rows and SQL fixed:
+
+1. Compare `explain` with and without `rangeLayout`. Partitioning by station
+   keeps each `(station, hour)` group together, so no cross-partition merge
+   is necessary. Sorting within each partition also makes equal keys
+   contiguous: a streaming aggregate can finish a group at a key change
+   instead of retaining every group until the end.
+2. With `rangeLayout: true`, change only `subset_repartition_threshold`
+   from `0` to `5`. The four input partitions now fall below the threshold
+   for accepting a subset of the grouping keys. Count `RepartitionExec`
+   operators: two without the join, three with it, up from zero in both.
+3. Compare `run` results ignoring row order. Each query still returns the
+   same 22 rows. Inspect `analyze` for work done; the plan alone cannot
+   tell you when the first output batch arrived.
 
 ## Build locally
 

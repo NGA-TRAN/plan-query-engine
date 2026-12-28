@@ -86,6 +86,8 @@ const wasm = await readFile(asset("plan_query_engine_bg.wasm"));
 const bindings = await import(asset("plan_query_engine.js"));
 const exports = await bindings.default({ module_or_path: wasm });
 assert.equal(typeof exports.query_sql, "function");
+assert.equal(typeof exports.query_arrow, "function");
+assert.equal(typeof bindings.query_arrow, "function");
 for (const symbol of ["run_sql", "query_ipc"]) {
   assert.equal(symbol in exports || symbol in bindings, false);
 }

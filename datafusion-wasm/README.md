@@ -6,6 +6,22 @@ trusted inline tables separately from the request. Both Tiny shop and Bike
 share are built in; `settings.rangeLayout` selects the validated range layout
 for Bike share. No Cargo feature flags are required.
 
+The built-in IDs, versions and exact table sets come from
+[`builtins.json`](../src/datasets/builtins.json), embedded at compile time.
+Pair each entry with a manifest and lazy table loader in
+[`catalog.ts`](../src/datasets/catalog.ts), then rebuild WASM. A new layout
+guarantee also needs a provider that checks it before advertising it.
+
+`query_arrow(request, descriptor, bytes)` uses the same SQL and preview
+rules with a separate trusted input. The JSON descriptor names the dataset
+and lists tables, e.g. `{"dataset":{"id":"ledger","version":"1"},"tables":[{"name":"sales","lengths":[800,900]}]}`.
+Concatenate complete Arrow IPC files in table and partition order; each
+length is a file size in bytes. All partitions of one table must agree on
+schema. The binding registers plain memory tables, with no range or sort
+claims. See the [browser API](../README.md#register-trusted-arrow-ipc-files)
+for limits. `cargo run --locked --example arrow` generates synthetic inputs
+and a native reference result for the browser test.
+
 Run one read-only SQL statement at a time. `run` drains every partition and
 returns a preview bounded by `previewRows` and 1 MiB of encoded rows. `explain`
 returns logical and physical plans; `analyze` executes the query and returns

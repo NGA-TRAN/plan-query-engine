@@ -118,6 +118,49 @@ test("lazy, single-flight, base-relative; snapshots edits and reuses a healthy w
   assert.equal(worker.terminations, 1);
 });
 
+test("IPC registration validates references, partitions and byte limits before worker startup", () => {
+  const dataset = { id: "ledger", version: "1" };
+  const tables = { sales: [new Uint8Array([1])] };
+  const input = { dataset, tables };
+  for (const ipcDatasets of [
+    [input, input],
+    [{ dataset: { id: "tiny-shop", version: "2" }, tables }],
+    [{ dataset: { id: " ", version: "1" }, tables }],
+    [{ dataset, tables: {} }],
+    [{ dataset, tables: { "db.sales": tables.sales } }],
+    [{ dataset, tables: { sales: [] } }],
+    [{ dataset, tables: { sales: [new Uint8Array()] } }],
+    [{ dataset, tables: { sales: Array(129).fill(tables.sales[0]) } }],
+    [{ dataset, tables: { sales: [new Uint8Array(16 * 1024 * 1024 + 1)] } }],
+  ]) {
+    assert.throws(() => setup({ ipcDatasets }), /Arrow|IPC/);
+  }
+});
+
+test("IPC bytes are private to matching jobs and survive worker retirement", async () => {
+  const file = new Uint8Array([0, 1, 2, 3]);
+  const dataset = { id: "ledger", version: "1" };
+  const { engine, workers } = setup({
+    ipcDatasets: [{ dataset, tables: { sales: [file.subarray(1, 3)] } }],
+  });
+  file.fill(0);
+  for (const id of ["first", "retry"]) {
+    const pending = engine.execute({ ...request(id), dataset });
+    const job = workers.at(-1)!.jobs[0];
+    assert.deepEqual(job.ipc?.bytes, new Uint8Array([1, 2]));
+    assert.deepEqual(JSON.parse(job.ipc!.descriptor), {
+      dataset,
+      tables: [{ name: "sales", lengths: [2] }],
+    });
+    engine.cancel(id);
+    assert.deepEqual((await pending).request, { ...request(id), dataset });
+  }
+  const pending = engine.execute(request("shop"));
+  assert.equal(workers.at(-1)!.jobs[0].ipc, undefined);
+  engine.dispose();
+  await pending;
+});
+
 test("snapshot passes the selected range layout and optimizer overrides to the worker", async () => {
   const { workers, engine } = setup();
   const input = request("range");
