@@ -83,6 +83,64 @@ Each engine handles one request at a time. Use unique request IDs. Call
 finished. A timeout or cancellation discards the worker. The next request
 on a non-disposed engine creates a fresh worker.
 
+## Optimizer settings
+
+API v1 adds `listOptimizerSettings()` in `0.1.0-alpha.3`. It returns a fresh,
+name-sorted `OptimizerSetting[]` synchronously, without fetching WASM or
+creating a worker. Feature-detect the export when loading older builds:
+
+```js
+const api = await import("/engine/index.js");
+const catalog = api.listOptimizerSettings?.() ?? [];
+const byKey = new Map(catalog.map((entry) => [entry.key, entry]));
+const join = byKey.get("datafusion.optimizer.prefer_hash_join");
+const settings = {
+  targetPartitions: 4,
+  batchSize: 1024,
+  optimizer: join ? { [join.name]: false } : {},
+};
+```
+
+Each entry has a short `name`, a fully qualified `key`, a `description`
+(display as text), a `type`, a typed `default` and `constraints`. For example:
+
+```json
+{
+  "name": "default_filter_selectivity",
+  "key": "datafusion.optimizer.default_filter_selectivity",
+  "type": "integer",
+  "default": 20,
+  "description": "The default filter selectivity used by Filter Statistics when an exact selectivity cannot be determined. Valid values are between 0 (no selectivity) and 100 (all rows are selected).",
+  "constraints": { "min": 0, "max": 100 }
+}
+```
+
+- Pass **only overrides** in `request.settings.optimizer`, a flat object.
+  Accept either `name` or `key` exactly, never both for one option. Detect
+  duplicate editor rows before converting them to an object. Omitting the
+  object or sending `{}` uses fresh DataFusion defaults on every request.
+  Run, Explain and Explain Analyze use the same settings for built-ins and IPC.
+- Convert editor text to JSON booleans or integers before calling `execute`.
+  Boolean constraints are `{}`. Integer bounds are inclusive: `0` to `100`
+  for selectivity, `0` to `64` for `max_passes` (a local work limit), and
+  `0` to `4294967295` for other thresholds (wasm32). Strings, nulls,
+  fractions and out-of-range values are invalid.
+- `enable_dynamic_filter_pushdown` sets all three dynamic filters first;
+  explicit TopK, join and aggregate flags then override it in any input order.
+- Unsupported keys, conflicting aliases and invalid values return
+  `status: "error"` with `diagnostics`, without executing SQL. Display the
+  messages; don't parse their wording. `request` echoes the submitted
+  overrides, not effective defaults. To inspect a value, use `run` with
+  `SHOW datafusion.optimizer.prefer_hash_join` and the same settings.
+
+Use the installed catalog as the source of truth, not `SHOW ALL`. DataFusion
+56 exposes some options that are ignored (`use_statistics_registry`), apply
+only to unbounded streams or file ranges (`allow_symmetric_joins_without_pruning`,
+`repartition_file_min_size`), or can compromise scalar subquery correctness
+(`enable_physical_uncorrelated_scalar_subquery`). These are excluded. A
+supported setting may have no effect on a particular plan or data source.
+The five original short names and the range examples below remain valid.
+
 ## Register trusted Arrow IPC files
 
 With a build from this checkout, pass complete Arrow IPC **files** (not

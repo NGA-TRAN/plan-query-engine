@@ -1,4 +1,4 @@
-use plan_query_engine::query_sql;
+use plan_query_engine::{optimizer_settings, query_sql};
 use serde_json::{Value, json};
 
 fn request() -> Value {
@@ -48,6 +48,26 @@ fn run_explain_and_analyze_return_distinct_payloads() {
     let analyze = query(&input, &tables);
     assert!(analyze["measuredPlan"].is_string(), "{analyze}");
     assert!(analyze.get("result").is_none());
+}
+
+#[test]
+fn native_optimizer_catalog_matches_the_browser_and_enforces_wasm_limits() {
+    let catalog: Value = serde_json::from_str(&optimizer_settings()).unwrap();
+    let browser: Value =
+        serde_json::from_str(include_str!("../../src/core/optimizerSettings.json")).unwrap();
+    assert_eq!(catalog, browser);
+
+    let mut input = request();
+    let tables = shop();
+    let key = "datafusion.optimizer.hash_join_single_partition_threshold";
+    input["sql"] = json!(format!("SHOW {key}"));
+    input["settings"]["optimizer"] = json!({key: u32::MAX});
+    let run = query(&input, &tables);
+    assert_eq!(run["result"]["rows"], json!([[key, "4294967295"]]));
+    input["settings"]["optimizer"] = json!({key: u64::from(u32::MAX) + 1});
+    let error = query(&input, &tables);
+    assert_eq!(error["status"], "error");
+    assert!(error["diagnostics"][0].as_str().unwrap().contains(key));
 }
 
 #[test]

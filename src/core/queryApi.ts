@@ -7,7 +7,23 @@ export type IpcDataset = {
 };
 export type EngineOptions = { ipcDatasets?: readonly IpcDataset[] };
 export type Field = { name: string; type: string; nullable: boolean };
+export type OptimizerSetting = {
+  /** Short request name and fully qualified DataFusion key. */
+  name: string;
+  key: string;
+  description: string;
+} & (
+  | { type: "boolean"; default: boolean; constraints: Record<string, never> }
+  | {
+      type: "integer";
+      default: number;
+      constraints: { min: number; max: number };
+    }
+);
+
+/** Use listOptimizerSettings() for the keys and value types in this build. */
 export type OptimizerSettings = {
+  [name: string]: number | boolean | undefined;
   hash_join_single_partition_threshold?: number;
   hash_join_single_partition_threshold_rows?: number;
   subset_repartition_threshold?: number;

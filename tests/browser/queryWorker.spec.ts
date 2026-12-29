@@ -92,6 +92,19 @@ test("loads DataFusion lazily and reuses one worker for Tiny shop Run, Explain a
       assets.push(pathname);
   });
   const { execute } = await openEngine(page);
+  const selectivity = await page.evaluate(async (url) => {
+    const {
+      listOptimizerSettings,
+    }: typeof import("../../src/browser/index.ts") = await import(url);
+    return listOptimizerSettings().find(
+      (item) => item.name === "default_filter_selectivity",
+    )!;
+  }, new URL("app/engine/index.js", page.url()).href);
+  expect(selectivity).toMatchObject({
+    type: "integer",
+    default: 20,
+    constraints: { min: 0, max: 100 },
+  });
   expect(page.workers()).toHaveLength(0);
   expect(assets).toEqual([]);
 
@@ -124,6 +137,33 @@ test("loads DataFusion lazily and reuses one worker for Tiny shop Run, Explain a
     /HashJoinExec.*metrics=\[.*output_rows=8\b/,
   );
   expect(analyze.result).toBeUndefined();
+  const invalid = await execute({
+    ...shop("invalid"),
+    settings: {
+      targetPartitions: 2,
+      batchSize: 3,
+      optimizer: { [selectivity.key]: 101 },
+    },
+  });
+  expect(invalid.status).toBe("error");
+  expect(invalid.diagnostics[0]).toContain(selectivity.key);
+  const unparsed = shop("unparsed");
+  Object.assign(unparsed.settings, {
+    optimizer: { prefer_hash_join: "false" },
+  });
+  expect((await execute(unparsed)).diagnostics[0]).toMatch(
+    /prefer_hash_join must be a boolean/,
+  );
+  const retry = await execute({
+    ...shop("retry"),
+    sql: `SHOW ${selectivity.key}`,
+    settings: {
+      targetPartitions: 2,
+      batchSize: 3,
+      optimizer: { [selectivity.key]: 25 },
+    },
+  });
+  expect(retry.result?.rows).toEqual([[selectivity.key, "25"]]);
   expect(page.workers()[0]).toBe(worker);
   expect(assets).toEqual([
     "/app/engine/plan_query_engine.js",
@@ -186,6 +226,12 @@ test("registered IPC partitions match native DataFusion and stay local to their 
       id: `ipc-${++id}`,
     });
   expect((await run()).result).toEqual(native.result);
+  const key = "datafusion.optimizer.join_reordering";
+  const configured = await run({
+    sql: `SHOW ${key}`,
+    settings: { ...native.request.settings, optimizer: { [key]: false } },
+  });
+  expect(configured.result?.rows).toEqual([[key, "false"]]);
   const explained = await run({ action: "explain" });
   expect(explained.logicalPlan).toContain("sales");
   expect(explained.physicalPlan).toContain(

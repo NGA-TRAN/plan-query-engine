@@ -52,6 +52,7 @@ function asset(path: string) {
 
 function snapshot(input: QueryRequest): QueryRequest {
   const { version, id, action, sql, dataset, settings, previewRows } = input;
+  const { optimizer } = settings;
   return Object.freeze({
     version,
     id,
@@ -65,8 +66,8 @@ function snapshot(input: QueryRequest): QueryRequest {
       ...(settings.rangeLayout !== undefined && {
         rangeLayout: settings.rangeLayout,
       }),
-      ...(settings.optimizer && {
-        optimizer: Object.freeze({ ...settings.optimizer }),
+      ...(optimizer !== undefined && {
+        optimizer: Object.freeze({ ...optimizer }),
       }),
     }),
   });
@@ -173,6 +174,15 @@ export function createQueryEngine({
 
   return {
     async execute(input) {
+      // Object spread would silently turn e.g. [] into {}.
+      const { optimizer } = input.settings;
+      if (
+        optimizer !== undefined &&
+        (!optimizer ||
+          typeof optimizer !== "object" ||
+          ![null, Object.prototype].includes(Object.getPrototypeOf(optimizer)))
+      )
+        return failure(input, "settings.optimizer must be a plain object");
       const request = snapshot(input);
       if (disposed) return failure(request, "Query engine is disposed.");
       if (active)
@@ -180,6 +190,23 @@ export function createQueryEngine({
           request,
           "Query engine is busy. Wait or cancel the active query.",
         );
+
+      // Leave JSON scalars (even invalid strings/null) to the binding for
+      // setting-specific diagnostics. Reject values lost in transit here.
+      for (const [name, value] of Object.entries(
+        request.settings.optimizer ?? {},
+      )) {
+        if (
+          value !== null &&
+          typeof value !== "boolean" &&
+          typeof value !== "string" &&
+          !Number.isFinite(value)
+        )
+          return failure(
+            request,
+            `Optimizer setting ${name} must be a boolean or finite integer`,
+          );
+      }
 
       return new Promise<QueryRun>((resolve) => {
         const timer = setTimeout(() => stop("Query timed out."), timeoutMs);

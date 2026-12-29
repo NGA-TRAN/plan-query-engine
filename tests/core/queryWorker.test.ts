@@ -161,6 +161,26 @@ test("IPC bytes are private to matching jobs and survive worker retirement", asy
   await pending;
 });
 
+test("reject optimizer inputs that would be lost in object spread or JSON", async () => {
+  const { engine, workers } = setup();
+  for (const optimizer of [null, false, [], "", new Map()]) {
+    const input = request("invalid");
+    Object.assign(input.settings, { optimizer });
+    const run = await engine.execute(input);
+    assert.equal(run.status, "error");
+    assert.match(run.diagnostics[0], /optimizer must be a plain object/);
+  }
+  for (const max_passes of [undefined, NaN, Infinity, 1n]) {
+    const input = request("invalid-value");
+    Object.assign(input.settings, { optimizer: { max_passes } });
+    const run = await engine.execute(input);
+    assert.equal(run.status, "error");
+    assert.match(run.diagnostics[0], /max_passes/);
+  }
+  assert.equal(workers.length, 0);
+  engine.dispose();
+});
+
 test("snapshot passes the selected range layout and optimizer overrides to the worker", async () => {
   const { workers, engine } = setup();
   const input = request("range");
@@ -168,11 +188,13 @@ test("snapshot passes the selected range layout and optimizer overrides to the w
   const optimizer = {
     subset_repartition_threshold: 0,
     enable_round_robin_repartition: false,
+    "datafusion.optimizer.repartition_joins": false,
   };
   input.settings = { ...input.settings, rangeLayout: true, optimizer };
   const expected = structuredClone(input.settings);
   const pending = engine.execute(input);
   optimizer.subset_repartition_threshold = 5;
+  optimizer["datafusion.optimizer.repartition_joins"] = true;
   input.settings.rangeLayout = false;
   const [worker] = workers;
   worker.reply(result("range"));

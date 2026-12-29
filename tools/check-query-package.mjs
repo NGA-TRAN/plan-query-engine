@@ -88,6 +88,11 @@ const exports = await bindings.default({ module_or_path: wasm });
 assert.equal(typeof exports.query_sql, "function");
 assert.equal(typeof exports.query_arrow, "function");
 assert.equal(typeof bindings.query_arrow, "function");
+assert.deepEqual(
+  runtime.listOptimizerSettings(),
+  JSON.parse(bindings.optimizer_settings()),
+  "Optimizer catalog is stale; rebuild WASM and run node tools/update-optimizer-catalog.mjs",
+);
 for (const symbol of ["run_sql", "query_ipc"]) {
   assert.equal(symbol in exports || symbol in bindings, false);
 }
