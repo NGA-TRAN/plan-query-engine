@@ -40,8 +40,12 @@ inventory hashes. Test both ordinary and range layouts when altering datasets.
 Use a separate PR for each stable release. Check `cargo info datafusion`
 outside the locked crate, then pin `datafusion` and `datafusion-datasource`
 to the same exact version and update `Cargo.lock`. Keep the Rust and WASM
-targets on one lockfile. Check actual plans and `SHOW datafusion.optimizer.*`
-values for the five supported settings before changing expectations. Check
+targets on one lockfile. Review new optimizer options, types, constraints and
+interactions in `datafusion-wasm/src/optimizer.rs`. After `npm run build:wasm`,
+run `node tools/update-optimizer-catalog.mjs` and review the generated
+`src/core/optimizerSettings.json` diff. The native test and package checks
+compare this snapshot with their bindings. Check actual plans and
+`SHOW datafusion.optimizer.*` values before changing expectations. Check
 the package version, manifest, upstream notices and host compatibility
 separately; never use a floating version or publish from the upgrade PR.
 

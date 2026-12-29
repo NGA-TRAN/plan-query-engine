@@ -2,7 +2,9 @@ import type {
   DatasetManifest,
   Engine,
   EngineOptions,
+  OptimizerSetting,
 } from "../core/queryApi.ts";
+import optimizerSettings from "../core/optimizerSettings.json" with { type: "json" };
 import { listDatasets as catalog } from "../datasets/catalog.ts";
 import { createQueryEngine as controller } from "./queryEngine.ts";
 
@@ -11,6 +13,11 @@ export const apiVersion = 1;
 
 export function listDatasets(): DatasetManifest[] {
   return catalog();
+}
+
+/** A fresh catalog from the packaged engine, without starting a worker. */
+export function listOptimizerSettings(): OptimizerSetting[] {
+  return structuredClone(optimizerSettings) as OptimizerSetting[];
 }
 
 // Resolve against the installed module, not the host page or its base path.

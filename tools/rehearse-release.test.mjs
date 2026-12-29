@@ -11,7 +11,7 @@ import { buildBundle } from "./pack-query.mjs";
 // fixture (including the version) against the consuming host's contract.
 const pkg = {
   name: "plan-query-engine",
-  version: "0.1.0-alpha.2",
+  version: "0.1.0-alpha.3",
   description:
     "Run SQL in the browser and inspect physical plans using Apache DataFusion and WebAssembly",
   license: "Apache-2.0",

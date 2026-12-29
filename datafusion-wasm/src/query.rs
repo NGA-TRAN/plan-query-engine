@@ -143,27 +143,7 @@ async fn execute(request: &Value, input: Input<'_>) -> Result<Value> {
         .with_batch_size(integer(settings, "batchSize", 1, 65_536)?)
         .with_information_schema(true);
     if let Some(overrides) = settings.get("optimizer") {
-        let Some(overrides) = overrides.as_object() else {
-            return plan_err!("Expected optimizer settings");
-        };
-        for (name, value) in overrides {
-            let valid = match name.as_str() {
-                "enable_round_robin_repartition" => value.is_boolean(),
-                "hash_join_single_partition_threshold"
-                | "hash_join_single_partition_threshold_rows"
-                | "subset_repartition_threshold"
-                | "preserve_file_partitions" => {
-                    value.as_u64().is_some_and(|v| v <= u32::MAX as u64)
-                }
-                _ => false,
-            };
-            if !valid {
-                return plan_err!("Unsupported optimizer setting or value: {name}");
-            }
-            config
-                .options_mut()
-                .set(&format!("datafusion.optimizer.{name}"), &value.to_string())?;
-        }
+        super::optimizer::apply(&mut config, overrides)?;
     }
     let runtime = RuntimeEnvBuilder::new()
         .with_memory_limit(POOL_BYTES, 1.0)

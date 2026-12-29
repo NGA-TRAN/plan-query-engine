@@ -6,6 +6,12 @@ trusted inline tables separately from the request. Both Tiny shop and Bike
 share are built in; `settings.rangeLayout` selects the validated range layout
 for Bike share. No Cargo feature flags are required.
 
+`optimizer_settings()` returns the supported optimizer catalog as a JSON
+array string. Both query bindings apply the [same request overrides](../README.md#optimizer-settings)
+through DataFusion's `ConfigOptions::set` before planning. The browser module
+embeds a [generated snapshot](../CONTRIBUTING.md#datafusion-upgrades) so the
+host can discover settings without initializing the WASM runtime.
+
 The built-in IDs, versions and exact table sets come from
 [`builtins.json`](../src/datasets/builtins.json), embedded at compile time.
 Pair each entry with a manifest and lazy table loader in
