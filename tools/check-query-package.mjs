@@ -72,6 +72,12 @@ const runtime = await import(asset("index.js"));
 assert.equal(runtime.apiVersion, 1);
 assert.equal(runtime.apiVersion, manifest.apiVersion);
 assert.equal(typeof runtime.createQueryEngine, "function");
+for (const option of ["initializationTimeoutMs", "queryTimeoutMs"]) {
+  assert.throws(() => runtime.createQueryEngine({ [option]: 0 }), {
+    name: "RangeError",
+    message: new RegExp(option),
+  });
+}
 const datasets = runtime.listDatasets();
 assert.deepEqual(
   datasets.map((d) => d.dataset),

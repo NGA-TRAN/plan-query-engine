@@ -5,7 +5,13 @@ export type IpcDataset = {
   dataset: DatasetRef;
   tables: Record<string, readonly Uint8Array[]>;
 };
-export type EngineOptions = { ipcDatasets?: readonly IpcDataset[] };
+export type EngineOptions = {
+  ipcDatasets?: readonly IpcDataset[];
+  /** Worker startup, bindings and WASM loading. Default: 180,000 ms. */
+  initializationTimeoutMs?: number;
+  /** Per-request deadline after initialization. Default: 30,000 ms. */
+  queryTimeoutMs?: number;
+};
 export type Field = { name: string; type: string; nullable: boolean };
 export type OptimizerSetting = {
   /** Short request name and fully qualified DataFusion key. */

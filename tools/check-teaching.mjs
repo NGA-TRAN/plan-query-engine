@@ -95,12 +95,10 @@ function compareNative(tables, runs) {
 export async function checkTeaching({ asset, wasm, bindings, shop, bike }) {
   // Run the actual bundled worker handler in Node with local bytes in place
   // of the browser's WASM URL. No server, data file, or external fetch.
-  let reply;
+  const replies = [];
   // Keep the worker global's Web APIs available to wasm-bindgen.
   globalThis.self = globalThis;
-  globalThis.postMessage = (value) => {
-    reply = value;
-  };
+  globalThis.postMessage = (value) => replies.push(value);
   await import(asset("worker.js"));
   let id = 0;
   const request = {
@@ -113,7 +111,6 @@ export async function checkTeaching({ asset, wasm, bindings, shop, bike }) {
   };
   async function run(overrides, status = "ok") {
     const input = { ...request, ...overrides, id: String(++id) };
-    reply = undefined;
     await globalThis.self.onmessage({
       data: {
         request: input,
@@ -121,6 +118,10 @@ export async function checkTeaching({ asset, wasm, bindings, shop, bike }) {
         wasmUrl: wasm,
       },
     });
+    if (id === 1)
+      assert.deepEqual(replies.shift(), { id: input.id, ready: true });
+    assert.equal(replies.length, 1);
+    const reply = replies.shift();
     assert.equal(reply.status, status, JSON.stringify(reply));
     assert.deepEqual(reply.request, input);
     assert.equal(reply.engineVersion, "56.0.0");

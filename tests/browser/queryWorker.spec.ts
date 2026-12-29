@@ -362,7 +362,31 @@ test("missing WASM reports an initialization error and the next run retries", as
   await expectRecovery();
 });
 
-test("the deadline covers WASM startup and the next run can recover", async ({
+test("a 96-second WASM download does not consume the query deadline", async ({
+  page,
+}) => {
+  await page.clock.install({ time: new Date("2026-01-01T00:00:00Z") });
+  const { execute } = await openEngine(page);
+  await page.clock.pauseAt(new Date("2026-01-01T00:01:00Z"));
+  await page.route(
+    wasm,
+    async (route) => {
+      await page.clock.fastForward(96_000);
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  expect(await execute(shop("cold"))).toMatchObject({
+    status: "ok",
+    result: { totalRows: 2 },
+  });
+  const [worker] = page.workers();
+  await page.clock.fastForward(180_000);
+  expect((await execute(shop("warm", "explain"))).status).toBe("ok");
+  expect(page.workers()[0]).toBe(worker);
+});
+
+test("a stalled WASM download reports an initialization timeout and can retry", async ({
   page,
 }) => {
   await page.clock.install({ time: new Date("2026-01-01T00:00:00Z") });
@@ -372,14 +396,14 @@ test("the deadline covers WASM startup and the next run can recover", async ({
     wasm,
     async (route) => {
       // Advance only once the real worker is waiting for its WASM response.
-      await page.clock.fastForward(30_000);
+      await page.clock.fastForward(180_000);
       await route.abort();
     },
     { times: 1 },
   );
   expect(await execute(shop("deadline"))).toMatchObject({
     status: "error",
-    diagnostics: ["Query timed out."],
+    diagnostics: ["DataFusion initialization timed out."],
   });
   await expectRecovery();
 });

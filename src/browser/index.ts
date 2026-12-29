@@ -21,10 +21,16 @@ export function listOptimizerSettings(): OptimizerSetting[] {
 }
 
 // Resolve against the installed module, not the host page or its base path.
-export function createQueryEngine({ ipcDatasets }: EngineOptions = {}): Engine {
+export function createQueryEngine({
+  ipcDatasets,
+  initializationTimeoutMs,
+  queryTimeoutMs,
+}: EngineOptions = {}): Engine {
   const moduleUrl = import.meta.url;
   return controller({
     ipcDatasets,
+    initializationTimeoutMs,
+    queryTimeoutMs,
     bindingsUrl: new URL("plan_query_engine.js", moduleUrl).href,
     wasmUrl: new URL("plan_query_engine_bg.wasm", moduleUrl).href,
   });

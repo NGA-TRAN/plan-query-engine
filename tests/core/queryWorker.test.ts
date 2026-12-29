@@ -236,19 +236,73 @@ test("cancel terminates only the matching job; late events cannot settle a fresh
   engine.dispose();
 });
 
-test("the deadline covers startup; completed requests leave no live deadline", async (t) => {
-  for (const timeoutMs of [0, Infinity, 1.5, 2 ** 31]) {
-    assert.throws(() => setup({ timeoutMs }), RangeError);
+test("a slow cold start leaves the full query deadline; warm queries skip startup", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { workers, engine } = setup();
+  const first = engine.execute(request("cold"));
+  const [worker] = workers;
+  t.mock.timers.tick(96_000);
+  assert.equal(worker.terminations, 0);
+  worker.reply({ id: "cold", ready: true });
+  t.mock.timers.tick(29_999);
+  worker.reply(result("cold"));
+  assert.deepEqual(await first, result("cold"));
+
+  const warm = engine.execute(request("warm"));
+  t.mock.timers.tick(29_999);
+  assert.equal(worker.terminations, 0);
+  worker.reply({ id: "warm", ready: true });
+  t.mock.timers.tick(1);
+  assert.deepEqual((await warm).diagnostics, ["Query timed out."]);
+  assert.equal(worker.terminations, 1);
+  engine.dispose();
+});
+
+test("only a matching first ready signal switches deadlines", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { workers, engine } = setup({
+    initializationTimeoutMs: 100,
+    queryTimeoutMs: 20,
+  });
+  const first = engine.execute(request("slow"));
+  const [worker] = workers;
+  worker.reply({ id: "other", ready: true });
+  t.mock.timers.tick(99);
+  assert.equal(worker.terminations, 0);
+  worker.reply({ id: "slow", ready: true });
+  t.mock.timers.tick(19);
+  assert.equal(worker.terminations, 0);
+  worker.reply({ id: "slow", ready: true });
+  t.mock.timers.tick(1);
+  assert.deepEqual((await first).diagnostics, ["Query timed out."]);
+  assert.equal(worker.terminations, 1);
+  engine.dispose();
+});
+
+test("startup timeout retires the worker; completion clears both deadlines", async (t) => {
+  for (const timeout of [0, Infinity, 1.5, 2 ** 31]) {
+    assert.throws(() => setup({ timeoutMs: timeout }), RangeError);
+    assert.throws(
+      () => setup({ initializationTimeoutMs: timeout }),
+      RangeError,
+    );
+    assert.throws(() => setup({ queryTimeoutMs: timeout }), RangeError);
   }
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const { workers, engine } = setup({ timeoutMs: 100 });
+  const { workers, engine } = setup({
+    initializationTimeoutMs: 100,
+    queryTimeoutMs: 20,
+  });
   const first = engine.execute(request("slow"));
   t.mock.timers.tick(100);
   const timeout = await first;
   assert.equal(timeout.status, "error");
-  assert.match(timeout.diagnostics[0], /timed out/i);
+  assert.deepEqual(timeout.diagnostics, [
+    "DataFusion initialization timed out.",
+  ]);
   assert.equal(workers[0].terminations, 1);
   const next = engine.execute(request("fast"));
+  workers[1].reply({ id: "fast", ready: true });
   workers[1].reply(result("fast"));
   assert.deepEqual(await next, result("fast"));
   t.mock.timers.tick(100);

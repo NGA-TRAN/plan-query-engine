@@ -28,7 +28,11 @@ let execute: Awaited<ReturnType<typeof initialize>> | undefined;
 self.onmessage = async ({ data }: MessageEvent<QueryJob>) => {
   const { request } = data;
   try {
-    execute ??= await initialize(data);
+    if (!execute) {
+      execute = await initialize(data);
+      // Notify the controller before synchronous WASM can block this worker.
+      self.postMessage({ id: request.id, ready: true } satisfies QueryReply);
+    }
     const run = execute(data);
     if (run.version !== 1 || run.request.id !== request.id) {
       throw new Error("Unexpected query response.");
