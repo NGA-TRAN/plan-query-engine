@@ -83,6 +83,29 @@ Each engine handles one request at a time. Use unique request IDs. Call
 finished. A timeout or cancellation discards the worker. The next request
 on a non-disposed engine creates a fresh worker.
 
+### Startup and query timeouts
+
+Starting in `0.1.0-alpha.4`, a new worker has **180 seconds** to load the
+bindings and download and initialize WASM. Once ready, the first request
+gets the same **30 seconds** as each subsequent request. That budget covers
+input preparation, planning and execution for all three actions. For example,
+a 96-second download still leaves 30 seconds for the query.
+
+Override either default when creating the engine. Both options take integer
+milliseconds from 1 to 2,147,483,647. Keep them in trusted host configuration.
+
+```js
+const engine = createQueryEngine({
+  initializationTimeoutMs: 240_000,
+  queryTimeoutMs: 30_000,
+});
+```
+
+Initialization and query timeouts return `status: "error"` with distinct
+diagnostics. `cancel(id)` also works while loading. Deploy matching versions
+of `index.js` and `worker.js` together. If the host applies a separate
+deadline, allow for both phases on a cold start.
+
 ## Optimizer settings
 
 API v1 adds `listOptimizerSettings()` in `0.1.0-alpha.3`. It returns a fresh,

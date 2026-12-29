@@ -4,21 +4,19 @@ Source visibility, npm distribution and adoption by a host are separate
 decisions. This repository has no publishing workflow. Keep the root npm
 manifest private and Cargo publishing disabled.
 
-## 0.1.0-alpha.3 — Plan Visualizer handoff
+## 0.1.0-alpha.4 — Plan Visualizer handoff
 
-For review only. The [optimizer editor contract](README.md#optimizer-settings)
-is additive to API v1. The four runtime filenames, dataset references, sample
-queries and request actions are unchanged. Host confirmation is pending:
+The [timeout options](README.md#startup-and-query-timeouts) are additive to
+API v1. Use all four assets from the same build: the worker now signals
+readiness before executing its first query.
 
-- [ ] Feature-detect `listOptimizerSettings()` on the imported module. Use
-  the returned types and bounds for editor parsing and keep the previous
-  behavior when the export is absent. Send only explicitly set values.
-- [ ] Compare the first Tiny shop preset at four partitions with and without
-  `prefer_hash_join: false`. Check `HashJoinExec` vs `SortMergeJoinExec` for
-  all three actions, equal result rows, and recovery after a selectivity of 101.
-- [ ] Verify the existing Bike share range presets, saved settings, and
-  lazy loading before separately approving a host pin. Do not publish or
-  update the host as part of this review.
+- [ ] With an empty cache, reproduce the reported 96-second WASM load.
+  Confirm the first query finishes without retrying and the next uses the
+  same worker. Check that the host has no shorter end-to-end timeout.
+- [ ] Test cancellation during startup and retry. Check that a stalled
+  download reports an initialization timeout, distinct from a query timeout.
+- [ ] Recheck Run, Explain and Explain Analyze with the existing presets
+  and optimizer overrides before separately approving a host pin.
 
 ## Local only
 
