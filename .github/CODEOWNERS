@@ -1,0 +1,22 @@
+# CI, dependency automation and this ownership policy
+/.github/                              @NGA-TRAN
+/.githooks/                            @NGA-TRAN
+
+# Dependency pins and build configuration
+/package.json                          @NGA-TRAN
+/package-lock.json                     @NGA-TRAN
+/.npmrc                                @NGA-TRAN
+/tsconfig.json                         @NGA-TRAN
+/eslint.config.js                      @NGA-TRAN
+/datafusion-wasm/Cargo.toml            @NGA-TRAN
+/datafusion-wasm/Cargo.lock            @NGA-TRAN
+/datafusion-wasm/.cargo/               @NGA-TRAN
+/datafusion-wasm/rust-toolchain.toml   @NGA-TRAN
+/datafusion-wasm/build.sh              @NGA-TRAN
+
+# Packaging, verification, notices and release policy
+/tools/                                @NGA-TRAN
+/LICENSE                               @NGA-TRAN
+/NOTICE                                @NGA-TRAN
+/RELEASE.md                            @NGA-TRAN
+/SECURITY.md                           @NGA-TRAN
