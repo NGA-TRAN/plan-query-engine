@@ -68,8 +68,13 @@ try {
 
 `listDatasets()` does not load WASM. Pick a sample from `presets` or write a
 single read-only statement. **Tiny shop** has orders and users. **Bike share**
-has 16,384 rides, 24 stations, three passes and four neighborhoods. Both
+has 81,920 rides, 24 stations, three passes and four neighborhoods. Both
 datasets are synthetic and versioned. See the [v1 types](https://github.com/NGA-TRAN/plan-query-engine/blob/main/src/core/queryApi.ts).
+
+The worker generates Bike share rows on first use and caches each requested
+layout separately. There is no ride data download. The dataset reference
+remains `bike-share` version `1` during this alpha change. Pin the engine
+package as well as the dataset to reproduce earlier 16,384-ride examples.
 
 - `run` executes the query, returning its physical plan and a result preview.
   Values are strings or SQL `null`, in field order. The engine drains the
@@ -203,6 +208,14 @@ partitioning to the optimizer. Use the validated Bike share example below
 to study those properties.
 
 ## Range-partitioned examples
+
+Both Bike share layouts supply at most 1,024 rides per batch, independent
+of the execution `batchSize`. Mixed input has two partitions of 40 batches
+each. Sorted input splits rides and stations at station IDs **3, 9, 16**
+(equality goes right). The busy hub shares its range with just one other
+station to keep the ride counts close. The four ranges contain 23,405,
+17,556, 20,482 and 20,477 rides, or 23, 18, 21 and 20 batches respectively.
+Each range ends with its own short batch.
 
 For Bike share, select `hourly-peak` or `hourly-peak-join` from `presets`.
 Use these settings to compare with the same SQL and `rangeLayout: false`:
