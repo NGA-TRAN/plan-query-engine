@@ -1,4 +1,5 @@
 import type { TableManifest } from "../core/queryApi.ts";
+import builtins from "./builtins.json" with { type: "json" };
 import {
   describeInlineTable,
   type DataFusionTable,
@@ -27,7 +28,7 @@ const fixtures: Record<string, Fixture> = {
       { name: "minutes", type: "int32", nullable: false },
     ],
     partitions: 2,
-    batches: 8,
+    batches: 40,
     batchRows: 1024,
     row: (i) => ({
       ride_id: i + 1,
@@ -78,7 +79,10 @@ const fixtures: Record<string, Fixture> = {
   },
 };
 
-const cuts = [7, 13, 19];
+// The hub alone has a quarter of all rides. Keep one more station with
+// it so the ordered aggregate can finish the hub before partition EOF.
+// Keep these split points in sync with datafusion-wasm/src/bike_range.rs.
+const cuts = [3, 9, 16];
 const rangeKey = (name: string) =>
   name === "rides" ? "station_id" : name === "stations" ? "id" : null;
 
@@ -88,20 +92,25 @@ export function bikeShareTables(
 ): Record<string, DataFusionTable> {
   return Object.fromEntries(
     Object.entries(fixtures).map(([name, spec]) => {
-      let index = 0;
-      const partitions = Array.from({ length: spec.partitions }, () =>
-        Array.from({ length: spec.batches }, () =>
-          Array.from({ length: spec.batchRows }, () => spec.row(index++)),
-        ),
-      );
       const columns = structuredClone(spec.columns);
       const key = ranged && rangeKey(name);
-      if (!key) return [name, { columns, partitions }];
+      const { batchRows } = spec;
+      if (!key) {
+        let index = 0;
+        const partitions = Array.from({ length: spec.partitions }, () =>
+          Array.from({ length: spec.batches }, () =>
+            Array.from({ length: batchRows }, () => spec.row(index++)),
+          ),
+        );
+        return [name, { columns, partitions }];
+      }
       const parts = Array.from(
         { length: cuts.length + 1 },
         (): ReturnType<Fixture["row"]>[] => [],
       );
-      for (const row of partitions.flat(2)) {
+      const rowCount = spec.partitions * spec.batches * batchRows;
+      for (let i = 0; i < rowCount; i++) {
+        const row = spec.row(i);
         const upper = cuts.findIndex((cut) => Number(row[key]) < cut);
         parts[upper < 0 ? cuts.length : upper].push(row);
       }
@@ -116,8 +125,8 @@ export function bikeShareTables(
                 Number(a.start_hour ?? 0) - Number(b.start_hour ?? 0),
             );
             return Array.from(
-              { length: Math.ceil(part.length / 256) },
-              (_, i) => part.slice(i * 256, (i + 1) * 256),
+              { length: Math.ceil(part.length / batchRows) },
+              (_, i) => part.slice(i * batchRows, (i + 1) * batchRows),
             );
           }),
         },
@@ -162,7 +171,7 @@ export function bikeShareManifest(): DatasetManifest {
       : __BIKE_RANGE_TABLES__;
   return {
     manifestVersion: 1,
-    dataset: { id: "bike-share", version: "1" },
+    dataset: { ...builtins.bikeShare.dataset },
     label: "Bike share",
     rangeTables: structuredClone(rangeTables),
     source: {

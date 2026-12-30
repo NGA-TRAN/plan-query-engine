@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { listDatasets, type QueryRequest } from "../../src/browser/index.ts";
+import {
+  listDatasets,
+  listOptimizerSettings,
+  type QueryRequest,
+} from "../../src/browser/index.ts";
 import { executeQuery } from "./dataFusion.ts";
 
 const [shop, bike] = listDatasets();
@@ -22,7 +26,7 @@ function ok(overrides: Partial<QueryRequest> = {}) {
   const input = request(overrides);
   const run = executeQuery(input);
   assert.equal(run.status, "ok", run.diagnostics.join("\n"));
-  assert.equal(run.engineVersion, "55.2.0");
+  assert.equal(run.engineVersion, "56.0.0");
   assert.equal(run.version, 1);
   assert.deepEqual(run.request, input);
   assert.notEqual(run.request.settings, input.settings);
@@ -126,7 +130,7 @@ test("Bike share joins preserve quiet stations, nulls and aggregate counts", () 
   assert.equal(groups.totalRows, 12);
   assert.equal(
     groups.rows.reduce((sum, row) => sum + Number(row[2]), 0),
-    16384 - 964,
+    81920 - 4819,
   );
   const stations = run("station-activity");
   assert.equal(stations.totalRows, 24);
@@ -134,7 +138,7 @@ test("Bike share joins preserve quiet stations, nulls and aggregate counts", () 
     ["23", "Dock 23", "0", null],
     ["24", "Dock 24", "0", null],
   ]);
-  assert.deepEqual(run("long-mornings").rows, [["277", "23686"]]);
+  assert.deepEqual(run("long-mornings").rows, [["1382", "118163"]]);
 });
 
 test("aligned Bike ranges avoid repartitioning without changing results", () => {
@@ -162,12 +166,13 @@ test("aligned Bike ranges avoid repartitioning without changing results", () => 
     const run = ok(query);
     assert.equal(run.result!.totalRows, 22);
     assert.deepEqual(run.result!.rows.sort(), control.result!.rows.sort());
+    assert.equal(run.result!.rows.find(([id]) => id === "1")?.at(-1), "1366");
     for (const plan of [
       run.physicalPlan!,
       ok({ ...query, action: "explain" }).physicalPlan!,
       ok({ ...query, action: "analyze" }).measuredPlan!,
     ]) {
-      assert.match(plan, /ordering_mode=Sorted/);
+      assert.match(plan, /group_clustering_mode=Full/);
       assert.doesNotMatch(plan, /RepartitionExec/);
     }
   }
@@ -230,6 +235,132 @@ test("preview bounds never become SQL LIMIT or drop root partitions", () => {
     assert.equal(preview.result!.totalRows, 3);
     assert.equal(preview.result!.rows.length, previewRows);
     assert.equal(preview.result!.truncated, previewRows < 3);
+  }
+});
+
+test("prefer_hash_join changes all three plans, not results or later sessions", () => {
+  const sql = shop.presets[0].sql;
+  const settings = { targetPartitions: 4, batchSize: 3 };
+  const query = {
+    sql,
+    settings: { ...settings, optimizer: { prefer_hash_join: false } },
+  };
+  const run = ok(query);
+  for (const plan of [
+    run.physicalPlan!,
+    ok({ ...query, action: "explain" }).physicalPlan!,
+    ok({ ...query, action: "analyze" }).measuredPlan!,
+  ]) {
+    assert.match(plan, /SortMergeJoinExec/);
+    assert.doesNotMatch(plan, /HashJoinExec/);
+  }
+  const baseline = ok({ sql, settings });
+  assert.match(baseline.physicalPlan!, /HashJoinExec/);
+  assert.deepEqual(run.result, baseline.result);
+});
+
+test("every catalog entry matches SHOW and accepts its advertised values", () => {
+  const catalog = listOptimizerSettings();
+  assert.equal(catalog.length, 35);
+  const names = catalog.map(({ name }) => name);
+  assert.deepEqual(names, [...new Set(names)].sort());
+  const copy = listOptimizerSettings();
+  copy[0].description = "";
+  assert.deepEqual(listOptimizerSettings(), catalog);
+  for (const entry of catalog) {
+    const { name, key, description } = entry;
+    assert.equal(key, `datafusion.optimizer.${name}`);
+    assert.ok(description.trim());
+    const sql = `SHOW ${key}`;
+    assert.deepEqual(ok({ sql }).result!.rows, [[key, String(entry.default)]]);
+    let values;
+    if (entry.type === "boolean") {
+      assert.equal(typeof entry.default, "boolean");
+      assert.deepEqual(entry.constraints, {});
+      values = [!entry.default];
+    } else {
+      assert.equal(entry.type, "integer");
+      const { min, max } = entry.constraints;
+      assert.ok(Number.isInteger(entry.default));
+      assert.ok(min <= entry.default && entry.default <= max);
+      values = [min, max];
+    }
+    for (const value of values) {
+      const settings = {
+        targetPartitions: 2,
+        batchSize: 3,
+        optimizer: { [name]: value },
+      };
+      assert.deepEqual(ok({ sql, settings }).result!.rows, [
+        [key, String(value)],
+      ]);
+    }
+  }
+});
+
+test("individual dynamic filters override the global switch regardless of key order", () => {
+  const key = "datafusion.optimizer.enable_aggregate_dynamic_filter_pushdown";
+  const optimizer = { [key]: true, enable_dynamic_filter_pushdown: false };
+  const settings = { targetPartitions: 2, batchSize: 3, optimizer };
+  assert.deepEqual(ok({ sql: `SHOW ${key}`, settings }).result!.rows, [
+    [key, "true"],
+  ]);
+  const join = "datafusion.optimizer.enable_join_dynamic_filter_pushdown";
+  assert.deepEqual(ok({ sql: `SHOW ${join}`, settings }).result!.rows, [
+    [join, "false"],
+  ]);
+});
+
+test("invalid optimizer overrides fail before planning for every action", () => {
+  const invalid: [unknown, RegExp][] = [
+    [null, /optimizer must be an object/],
+    [[], /optimizer must be an object/],
+    [{ unknown: true }, /Unsupported optimizer setting: unknown/],
+    [{ "datafusion.execution.batch_size": 3 }, /Unsupported.*batch_size/],
+    [{ "prefer_hash_join.extra": true }, /Unsupported.*prefer_hash_join.extra/],
+    [{ use_statistics_registry: true }, /Unsupported.*use_statistics_registry/],
+    [{ prefer_hash_join: "false" }, /prefer_hash_join must be a boolean/],
+    [{ prefer_hash_join: 0 }, /prefer_hash_join must be a boolean/],
+    [{ max_passes: 1.5 }, /max_passes.*integer/],
+    [{ max_passes: 65 }, /max_passes.*0 to 64/],
+    [
+      { default_filter_selectivity: 101 },
+      /default_filter_selectivity.*0 to 100/,
+    ],
+    [{ subset_repartition_threshold: 2 ** 32 }, /threshold.*4294967295/],
+    [{ preserve_file_partitions: -1 }, /preserve_file_partitions.*integer/],
+    [{ hash_join_inlist_pushdown_max_size: true }, /max_size.*integer/],
+    [
+      {
+        prefer_hash_join: false,
+        "datafusion.optimizer.prefer_hash_join": true,
+      },
+      /Duplicate optimizer setting.*prefer_hash_join/,
+    ],
+  ];
+  for (const action of ["run", "explain", "analyze"] as const) {
+    for (const [optimizer, message] of invalid) {
+      const input = request({ action, sql: "SELECT * FROM nonexistent" });
+      Object.assign(input.settings, { optimizer });
+      const run = executeQuery(input);
+      assert.equal(run.status, "error");
+      assert.match(run.diagnostics[0], message);
+      assert.deepEqual(run.request, input);
+    }
+  }
+});
+
+test("optimizer hints match actual DataFusion 56 session defaults", () => {
+  const defaults = {
+    hash_join_single_partition_threshold: "4194304",
+    hash_join_single_partition_threshold_rows: "131072",
+    subset_repartition_threshold: "4",
+    preserve_file_partitions: "0",
+    enable_round_robin_repartition: "true",
+  };
+  for (const [name, value] of Object.entries(defaults)) {
+    const key = `datafusion.optimizer.${name}`;
+    assert.deepEqual(ok({ sql: `SHOW ${key}` }).result!.rows, [[key, value]]);
   }
 });
 

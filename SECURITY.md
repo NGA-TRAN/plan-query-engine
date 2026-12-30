@@ -15,8 +15,10 @@ Only the current development branch is maintained during preview.
   It is not a secure execution environment for hostile queries. Never run SQL
   from a link or file automatically. Treat plans, results and diagnostics as
   untrusted text and avoid persisting or sharing them without consent.
-- The 30-second deadline includes initialization. Cancellation terminates
-  the worker. The 128 MiB pool limits tracked DataFusion reservations, not
+- The default deadlines are 180 seconds for worker initialization and
+  30 seconds per query. Only trusted hosts should configure these limits.
+  Either timeout or cancellation terminates the worker.
+  The 128 MiB pool limits tracked DataFusion reservations, not
   total browser memory. Preview limits (10,000 rows, 1 MiB of encoded rows)
   do not limit work or guarantee that a browser cannot run out of memory.
 - Do not use this preview to process confidential data. Browser developer

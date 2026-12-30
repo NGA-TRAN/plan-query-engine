@@ -118,6 +118,69 @@ test("lazy, single-flight, base-relative; snapshots edits and reuses a healthy w
   assert.equal(worker.terminations, 1);
 });
 
+test("IPC registration validates references, partitions and byte limits before worker startup", () => {
+  const dataset = { id: "ledger", version: "1" };
+  const tables = { sales: [new Uint8Array([1])] };
+  const input = { dataset, tables };
+  for (const ipcDatasets of [
+    [input, input],
+    [{ dataset: { id: "tiny-shop", version: "2" }, tables }],
+    [{ dataset: { id: " ", version: "1" }, tables }],
+    [{ dataset, tables: {} }],
+    [{ dataset, tables: { "db.sales": tables.sales } }],
+    [{ dataset, tables: { sales: [] } }],
+    [{ dataset, tables: { sales: [new Uint8Array()] } }],
+    [{ dataset, tables: { sales: Array(129).fill(tables.sales[0]) } }],
+    [{ dataset, tables: { sales: [new Uint8Array(16 * 1024 * 1024 + 1)] } }],
+  ]) {
+    assert.throws(() => setup({ ipcDatasets }), /Arrow|IPC/);
+  }
+});
+
+test("IPC bytes are private to matching jobs and survive worker retirement", async () => {
+  const file = new Uint8Array([0, 1, 2, 3]);
+  const dataset = { id: "ledger", version: "1" };
+  const { engine, workers } = setup({
+    ipcDatasets: [{ dataset, tables: { sales: [file.subarray(1, 3)] } }],
+  });
+  file.fill(0);
+  for (const id of ["first", "retry"]) {
+    const pending = engine.execute({ ...request(id), dataset });
+    const job = workers.at(-1)!.jobs[0];
+    assert.deepEqual(job.ipc?.bytes, new Uint8Array([1, 2]));
+    assert.deepEqual(JSON.parse(job.ipc!.descriptor), {
+      dataset,
+      tables: [{ name: "sales", lengths: [2] }],
+    });
+    engine.cancel(id);
+    assert.deepEqual((await pending).request, { ...request(id), dataset });
+  }
+  const pending = engine.execute(request("shop"));
+  assert.equal(workers.at(-1)!.jobs[0].ipc, undefined);
+  engine.dispose();
+  await pending;
+});
+
+test("reject optimizer inputs that would be lost in object spread or JSON", async () => {
+  const { engine, workers } = setup();
+  for (const optimizer of [null, false, [], "", new Map()]) {
+    const input = request("invalid");
+    Object.assign(input.settings, { optimizer });
+    const run = await engine.execute(input);
+    assert.equal(run.status, "error");
+    assert.match(run.diagnostics[0], /optimizer must be a plain object/);
+  }
+  for (const max_passes of [undefined, NaN, Infinity, 1n]) {
+    const input = request("invalid-value");
+    Object.assign(input.settings, { optimizer: { max_passes } });
+    const run = await engine.execute(input);
+    assert.equal(run.status, "error");
+    assert.match(run.diagnostics[0], /max_passes/);
+  }
+  assert.equal(workers.length, 0);
+  engine.dispose();
+});
+
 test("snapshot passes the selected range layout and optimizer overrides to the worker", async () => {
   const { workers, engine } = setup();
   const input = request("range");
@@ -125,11 +188,13 @@ test("snapshot passes the selected range layout and optimizer overrides to the w
   const optimizer = {
     subset_repartition_threshold: 0,
     enable_round_robin_repartition: false,
+    "datafusion.optimizer.repartition_joins": false,
   };
   input.settings = { ...input.settings, rangeLayout: true, optimizer };
   const expected = structuredClone(input.settings);
   const pending = engine.execute(input);
   optimizer.subset_repartition_threshold = 5;
+  optimizer["datafusion.optimizer.repartition_joins"] = true;
   input.settings.rangeLayout = false;
   const [worker] = workers;
   worker.reply(result("range"));
@@ -171,19 +236,73 @@ test("cancel terminates only the matching job; late events cannot settle a fresh
   engine.dispose();
 });
 
-test("the deadline covers startup; completed requests leave no live deadline", async (t) => {
-  for (const timeoutMs of [0, Infinity, 1.5, 2 ** 31]) {
-    assert.throws(() => setup({ timeoutMs }), RangeError);
+test("a slow cold start leaves the full query deadline; warm queries skip startup", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { workers, engine } = setup();
+  const first = engine.execute(request("cold"));
+  const [worker] = workers;
+  t.mock.timers.tick(96_000);
+  assert.equal(worker.terminations, 0);
+  worker.reply({ id: "cold", ready: true });
+  t.mock.timers.tick(29_999);
+  worker.reply(result("cold"));
+  assert.deepEqual(await first, result("cold"));
+
+  const warm = engine.execute(request("warm"));
+  t.mock.timers.tick(29_999);
+  assert.equal(worker.terminations, 0);
+  worker.reply({ id: "warm", ready: true });
+  t.mock.timers.tick(1);
+  assert.deepEqual((await warm).diagnostics, ["Query timed out."]);
+  assert.equal(worker.terminations, 1);
+  engine.dispose();
+});
+
+test("only a matching first ready signal switches deadlines", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { workers, engine } = setup({
+    initializationTimeoutMs: 100,
+    queryTimeoutMs: 20,
+  });
+  const first = engine.execute(request("slow"));
+  const [worker] = workers;
+  worker.reply({ id: "other", ready: true });
+  t.mock.timers.tick(99);
+  assert.equal(worker.terminations, 0);
+  worker.reply({ id: "slow", ready: true });
+  t.mock.timers.tick(19);
+  assert.equal(worker.terminations, 0);
+  worker.reply({ id: "slow", ready: true });
+  t.mock.timers.tick(1);
+  assert.deepEqual((await first).diagnostics, ["Query timed out."]);
+  assert.equal(worker.terminations, 1);
+  engine.dispose();
+});
+
+test("startup timeout retires the worker; completion clears both deadlines", async (t) => {
+  for (const timeout of [0, Infinity, 1.5, 2 ** 31]) {
+    assert.throws(() => setup({ timeoutMs: timeout }), RangeError);
+    assert.throws(
+      () => setup({ initializationTimeoutMs: timeout }),
+      RangeError,
+    );
+    assert.throws(() => setup({ queryTimeoutMs: timeout }), RangeError);
   }
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const { workers, engine } = setup({ timeoutMs: 100 });
+  const { workers, engine } = setup({
+    initializationTimeoutMs: 100,
+    queryTimeoutMs: 20,
+  });
   const first = engine.execute(request("slow"));
   t.mock.timers.tick(100);
   const timeout = await first;
   assert.equal(timeout.status, "error");
-  assert.match(timeout.diagnostics[0], /timed out/i);
+  assert.deepEqual(timeout.diagnostics, [
+    "DataFusion initialization timed out.",
+  ]);
   assert.equal(workers[0].terminations, 1);
   const next = engine.execute(request("fast"));
+  workers[1].reply({ id: "fast", ready: true });
   workers[1].reply(result("fast"));
   assert.deepEqual(await next, result("fast"));
   t.mock.timers.tick(100);

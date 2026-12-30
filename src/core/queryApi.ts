@@ -1,7 +1,35 @@
 // Standalone data contract, also emitted as declarations for local consumers.
 export type DatasetRef = { id: string; version: string };
+/** Trusted Arrow IPC files in input partition order, one file per partition. */
+export type IpcDataset = {
+  dataset: DatasetRef;
+  tables: Record<string, readonly Uint8Array[]>;
+};
+export type EngineOptions = {
+  ipcDatasets?: readonly IpcDataset[];
+  /** Worker startup, bindings and WASM loading. Default: 180,000 ms. */
+  initializationTimeoutMs?: number;
+  /** Per-request deadline after initialization. Default: 30,000 ms. */
+  queryTimeoutMs?: number;
+};
 export type Field = { name: string; type: string; nullable: boolean };
+export type OptimizerSetting = {
+  /** Short request name and fully qualified DataFusion key. */
+  name: string;
+  key: string;
+  description: string;
+} & (
+  | { type: "boolean"; default: boolean; constraints: Record<string, never> }
+  | {
+      type: "integer";
+      default: number;
+      constraints: { min: number; max: number };
+    }
+);
+
+/** Use listOptimizerSettings() for the keys and value types in this build. */
 export type OptimizerSettings = {
+  [name: string]: number | boolean | undefined;
   hash_join_single_partition_threshold?: number;
   hash_join_single_partition_threshold_rows?: number;
   subset_repartition_threshold?: number;
