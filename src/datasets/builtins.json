@@ -1,0 +1,11 @@
+{
+  "tinyShop": {
+    "dataset": { "id": "tiny-shop", "version": "1" },
+    "tables": ["orders", "users"]
+  },
+  "bikeShare": {
+    "dataset": { "id": "bike-share", "version": "1" },
+    "tables": ["rides", "stations", "passes", "neighborhoods"],
+    "rangeLayout": "bike"
+  }
+}

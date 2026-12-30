@@ -1,5 +1,7 @@
+import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import console from "node:console";
+import { createHash } from "node:crypto";
 import {
   copyFile,
   mkdir,
@@ -13,18 +15,19 @@ import { join } from "node:path";
 import process from "node:process";
 import { build } from "vite";
 import { describeBikeRanges } from "../src/datasets/bikeShare.ts";
+import { listDatasets } from "../src/datasets/catalog.ts";
 import { generateNotices } from "./query-notices/generate.mjs";
 
-const { name, version, license, repository } = JSON.parse(
+const { name, version, description, license, repository } = JSON.parse(
   await readFile("package.json", "utf8"),
 );
 const run = (cmd, args) => execFileSync(cmd, args, { stdio: "inherit" });
-await mkdir("dist", { recursive: true });
-const tmp = await mkdtemp("dist/stage-");
-const out = join(tmp, "bundle");
-const types = join(tmp, "types");
 
-try {
+export async function buildBundle(tmp, mode = "private") {
+  assert(mode === "private" || mode === "candidate");
+  const candidate = mode === "candidate";
+  const out = join(tmp, "bundle");
+  const types = join(tmp, "types");
   await build({
     configFile: false,
     publicDir: false,
@@ -46,7 +49,8 @@ try {
   for (const file of ["plan_query_engine.js", "plan_query_engine_bg.wasm"]) {
     await copyFile(join("public/datafusion", file), join(out, file));
   }
-  run("tsc", [
+  run(process.execPath, [
+    "node_modules/typescript/bin/tsc",
     "--declaration",
     "--emitDeclarationOnly",
     "--outDir",
@@ -71,6 +75,7 @@ try {
   );
   await copyFile(join(types, "core/queryApi.d.ts"), join(out, "queryApi.d.ts"));
   await copyFile("LICENSE", join(out, "LICENSE"));
+  await copyFile("README.md", join(out, "README.md"));
   await writeFile(
     join(out, "NOTICE"),
     `${await readFile("NOTICE", "utf8")}\n${generateNotices().text}`,
@@ -80,18 +85,17 @@ try {
     writeFile(join(out, file), JSON.stringify(data, null, 2) + "\n");
   await json("manifest.json", {
     apiVersion: 1,
-    datafusion: "55.2.0",
-    datasets: [
-      { id: "tiny-shop", version: "1" },
-      { id: "bike-share", version: "1" },
-    ],
+    datafusion: "56.0.0",
+    datasets: listDatasets().map(({ dataset }) => dataset),
+    ...(candidate ? { version, distribution: "public" } : {}),
   });
   await json("package.json", {
     name,
     version,
+    description,
     license,
     repository,
-    private: true,
+    private: !candidate,
     type: "module",
     main: "./index.js",
     types: "./index.d.ts",
@@ -105,30 +109,65 @@ try {
       "plan_query_engine_bg.wasm",
       "NOTICE",
       "LICENSE",
+      "README.md",
     ],
   });
-  const [pack] = JSON.parse(
-    execFileSync(
-      "npm",
-      [
-        "pack",
-        `./${out}`,
-        "--json",
-        "--ignore-scripts",
-        "--pack-destination",
-        tmp,
-      ],
-      { encoding: "utf8" },
-    ),
-  );
-  const archive = join(tmp, pack.filename);
-  run("tar", ["-xzf", archive, "-C", tmp]);
-  const unpacked = join(tmp, "package");
-  run(process.execPath, ["tools/check-query-package.mjs", unpacked]);
-  await rm("dist/package", { recursive: true, force: true });
-  await rename(unpacked, "dist/package");
-  await rename(archive, `dist/${pack.filename}`);
-  console.log("Verified private package:", `dist/${pack.filename}`);
-} finally {
-  await rm(tmp, { recursive: true, force: true });
+  return out;
+}
+
+if (import.meta.main) {
+  const args = process.argv.slice(2);
+  const candidate = args.length === 1 && args[0] === "--candidate";
+  assert(candidate || !args.length, "Usage: pack-query.mjs [--candidate]");
+  const dest = candidate ? "dist/candidate" : "dist";
+  await mkdir(dest, { recursive: true });
+  const tmp = await mkdtemp("dist/stage-");
+  try {
+    const out = await buildBundle(tmp, candidate ? "candidate" : "private");
+    const [pack] = JSON.parse(
+      execFileSync(
+        "npm",
+        [
+          "pack",
+          `./${out}`,
+          "--json",
+          "--offline",
+          "--ignore-scripts",
+          "--pack-destination",
+          tmp,
+        ],
+        { encoding: "utf8" },
+      ),
+    );
+    assert.equal(pack.filename, `${name}-${version}.tgz`);
+    const archive = join(tmp, pack.filename);
+    const target = join(dest, pack.filename);
+    if (candidate) {
+      // Keep the private browser fixture untouched. Check every member of
+      // the actual tarball against a fresh build before reporting digests.
+      await rename(archive, target);
+      try {
+        run(process.execPath, ["--test", "tools/rehearse-release.test.mjs"]);
+      } catch (error) {
+        await rm(target, { force: true });
+        throw error;
+      }
+      for (const file of [target, join(out, "LICENSE"), join(out, "NOTICE")]) {
+        const sha = createHash("sha256")
+          .update(await readFile(file))
+          .digest("hex");
+        console.log(sha, file === target ? target : file.slice(out.length + 1));
+      }
+    } else {
+      run("tar", ["-xzf", archive, "-C", tmp]);
+      const unpacked = join(tmp, "package");
+      run(process.execPath, ["tools/check-query-package.mjs", unpacked]);
+      await rm("dist/package", { recursive: true, force: true });
+      await rename(unpacked, "dist/package");
+      await rename(archive, target);
+      console.log("Verified private package:", target);
+    }
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
 }

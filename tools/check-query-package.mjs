@@ -13,6 +13,7 @@ const files = (await readdir(root)).sort();
 assert.deepEqual(files, [
   "LICENSE",
   "NOTICE",
+  "README.md",
   "index.d.ts",
   "index.js",
   "manifest.json",
@@ -43,6 +44,10 @@ const pkg = JSON.parse(await readFile(asset("package.json"), "utf8"));
 assert.equal(pkg.name, "plan-query-engine");
 assert.equal(pkg.private, true);
 assert.equal(pkg.license, "Apache-2.0");
+assert.deepEqual(
+  await readFile(asset("README.md")),
+  await readFile("README.md"),
+);
 assert.deepEqual(await readFile(asset("LICENSE")), await readFile("LICENSE"));
 const notice = await readFile(asset("NOTICE"), "utf8");
 assert.ok(notice.startsWith(await readFile("NOTICE", "utf8")));
@@ -67,6 +72,12 @@ const runtime = await import(asset("index.js"));
 assert.equal(runtime.apiVersion, 1);
 assert.equal(runtime.apiVersion, manifest.apiVersion);
 assert.equal(typeof runtime.createQueryEngine, "function");
+for (const option of ["initializationTimeoutMs", "queryTimeoutMs"]) {
+  assert.throws(() => runtime.createQueryEngine({ [option]: 0 }), {
+    name: "RangeError",
+    message: new RegExp(option),
+  });
+}
 const datasets = runtime.listDatasets();
 assert.deepEqual(
   datasets.map((d) => d.dataset),
@@ -81,6 +92,13 @@ const wasm = await readFile(asset("plan_query_engine_bg.wasm"));
 const bindings = await import(asset("plan_query_engine.js"));
 const exports = await bindings.default({ module_or_path: wasm });
 assert.equal(typeof exports.query_sql, "function");
+assert.equal(typeof exports.query_arrow, "function");
+assert.equal(typeof bindings.query_arrow, "function");
+assert.deepEqual(
+  runtime.listOptimizerSettings(),
+  JSON.parse(bindings.optimizer_settings()),
+  "Optimizer catalog is stale; rebuild WASM and run node tools/update-optimizer-catalog.mjs",
+);
 for (const symbol of ["run_sql", "query_ipc"]) {
   assert.equal(symbol in exports || symbol in bindings, false);
 }

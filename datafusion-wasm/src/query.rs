@@ -18,7 +18,10 @@ use datafusion::{
 };
 use futures::TryStreamExt;
 use serde_json::{Value, json};
-use std::{fmt, sync::Arc};
+use std::{
+    fmt,
+    sync::{Arc, LazyLock},
+};
 
 // Local teaching limits, not DataFusion defaults. The pool only covers
 // tracked reservations; wall time and total WASM heap need worker isolation.
@@ -29,12 +32,28 @@ const PREVIEW_BYTES: usize = 1024 * 1024;
 /// Returns a JSON response with either the requested output or diagnostics.
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn query_sql(request: &str, tables: &str) -> String {
-    let request: Value = serde_json::from_str(request).unwrap_or(Value::Null);
     let tables: Value = serde_json::from_str(tables).unwrap_or(Value::Null);
+    query(request, Input::Inline(tables))
+}
+
+/// Execute against host-registered Arrow files, passed separately from SQL.
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen)]
+pub fn query_arrow(request: &str, descriptor: &str, bytes: &[u8]) -> String {
+    let descriptor = serde_json::from_str(descriptor).unwrap_or(Value::Null);
+    query(request, Input::Arrow(descriptor, bytes))
+}
+
+enum Input<'a> {
+    Inline(Value),
+    Arrow(Value, &'a [u8]),
+}
+
+fn query(request: &str, input: Input<'_>) -> String {
+    let request: Value = serde_json::from_str(request).unwrap_or(Value::Null);
     let outcome = tokio::runtime::Builder::new_current_thread()
         .build()
         .map_err(DataFusionError::IoError)
-        .and_then(|runtime| runtime.block_on(execute(&request, &tables)));
+        .and_then(|runtime| runtime.block_on(execute(&request, input)));
     let mut response = match outcome {
         Ok(mut payload) => {
             payload["status"] = json!("ok");
@@ -56,76 +75,39 @@ fn integer(input: &Value, name: &str, min: u64, max: u64) -> Result<usize> {
     }
 }
 
-async fn execute(request: &Value, tables: &Value) -> Result<Value> {
-    if request["version"] != 1 {
-        return plan_err!("Unsupported query request version; expected 1");
-    }
-    if request["id"].as_str().is_none_or(|id| id.trim().is_empty()) {
-        return plan_err!("A nonempty request id is required");
-    }
-    // Identify the fixture from trusted tables, independently of the request.
-    let (dataset, names): (&str, &[&str]) = match tables.get("rides") {
-        Some(_) => (
-            "bike-share",
-            &["rides", "stations", "passes", "neighborhoods"],
-        ),
-        None => ("tiny-shop", &["orders", "users"]),
+static BUILTINS: LazyLock<Value> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../src/datasets/builtins.json"))
+        .expect("built-in registry")
+});
+
+fn register_inline(
+    ctx: &SessionContext,
+    dataset: &Value,
+    tables: &Value,
+    range: bool,
+) -> Result<()> {
+    let Some(spec) = BUILTINS.as_object().unwrap().values().find(|spec| {
+        spec["dataset"]["id"] == dataset["id"] && spec["dataset"]["version"] == dataset["version"]
+    }) else {
+        return plan_err!("Unsupported dataset or version");
     };
-    if request["dataset"]["id"] != dataset || request["dataset"]["version"] != "1" {
-        return plan_err!("Unsupported dataset; expected {dataset} version 1");
+    if range && spec["rangeLayout"] != "bike" {
+        return plan_err!("Range layout is not supported by this dataset");
     }
-    let Some(sql) = request["sql"].as_str() else {
-        return plan_err!("sql must be a string");
-    };
-    let settings = &request["settings"];
-    let range = match settings.get("rangeLayout") {
-        None | Some(Value::Bool(false)) => false,
-        Some(Value::Bool(true)) if dataset == "bike-share" => true,
-        _ => {
-            return plan_err!("rangeLayout must be a boolean and is only available for Bike share");
-        }
-    };
-    let preview_rows = integer(request, "previewRows", 0, 10_000)?;
-    let mut config = SessionConfig::new()
-        .with_target_partitions(integer(settings, "targetPartitions", 1, 64)?)
-        .with_batch_size(integer(settings, "batchSize", 1, 65_536)?)
-        .with_information_schema(true);
-    if let Some(overrides) = settings.get("optimizer") {
-        let Some(overrides) = overrides.as_object() else {
-            return plan_err!("Expected optimizer settings");
-        };
-        for (name, value) in overrides {
-            let valid = match name.as_str() {
-                "enable_round_robin_repartition" => value.is_boolean(),
-                "hash_join_single_partition_threshold"
-                | "hash_join_single_partition_threshold_rows"
-                | "subset_repartition_threshold"
-                | "preserve_file_partitions" => {
-                    value.as_u64().is_some_and(|v| v <= u32::MAX as u64)
-                }
-                _ => false,
-            };
-            if !valid {
-                return plan_err!("Unsupported optimizer setting or value: {name}");
-            }
-            config
-                .options_mut()
-                .set(&format!("datafusion.optimizer.{name}"), &value.to_string())?;
-        }
-    }
-    let runtime = RuntimeEnvBuilder::new()
-        .with_memory_limit(POOL_BYTES, 1.0)
-        .with_disk_manager_builder(
-            DiskManagerBuilder::default().with_mode(DiskManagerMode::Disabled),
-        )
-        .build_arc()?;
-    let ctx = SessionContext::new_with_config_rt(config, runtime);
+    let names = spec["tables"].as_array().unwrap();
     if tables.as_object().map(|t| t.len()) != Some(names.len())
-        || !names.iter().all(|name| tables[*name].is_object())
+        || !names
+            .iter()
+            .all(|name| tables[name.as_str().unwrap()].is_object())
     {
-        return plan_err!("Expected exactly the {dataset} tables");
+        return plan_err!(
+            "Expected exactly the {} tables: {}",
+            dataset["id"],
+            spec["tables"]
+        );
     }
-    for &name in names {
+    for name in names {
+        let name = name.as_str().unwrap();
         let table = memory_table(name, &tables[name])?;
         if range && matches!(name, "rides" | "stations") {
             ctx.register_table(
@@ -134,6 +116,61 @@ async fn execute(request: &Value, tables: &Value) -> Result<Value> {
             )?;
         } else {
             ctx.register_table(name, Arc::new(table))?;
+        }
+    }
+    Ok(())
+}
+
+async fn execute(request: &Value, input: Input<'_>) -> Result<Value> {
+    if request["version"] != 1 {
+        return plan_err!("Unsupported query request version; expected 1");
+    }
+    if request["id"].as_str().is_none_or(|id| id.trim().is_empty()) {
+        return plan_err!("A nonempty request id is required");
+    }
+    let Some(sql) = request["sql"].as_str() else {
+        return plan_err!("sql must be a string");
+    };
+    let settings = &request["settings"];
+    let range = match settings.get("rangeLayout") {
+        None | Some(Value::Bool(false)) => false,
+        Some(Value::Bool(true)) => true,
+        _ => return plan_err!("rangeLayout must be a boolean"),
+    };
+    let preview_rows = integer(request, "previewRows", 0, 10_000)?;
+    let mut config = SessionConfig::new()
+        .with_target_partitions(integer(settings, "targetPartitions", 1, 64)?)
+        .with_batch_size(integer(settings, "batchSize", 1, 65_536)?)
+        .with_information_schema(true);
+    if let Some(overrides) = settings.get("optimizer") {
+        super::optimizer::apply(&mut config, overrides)?;
+    }
+    let runtime = RuntimeEnvBuilder::new()
+        .with_memory_limit(POOL_BYTES, 1.0)
+        .with_disk_manager_builder(
+            DiskManagerBuilder::default().with_mode(DiskManagerMode::Disabled),
+        )
+        .build_arc()?;
+    let ctx = SessionContext::new_with_config_rt(config, runtime);
+    let dataset = &request["dataset"];
+    match input {
+        Input::Inline(tables) => register_inline(&ctx, dataset, &tables, range)?,
+        Input::Arrow(descriptor, bytes) => {
+            if range {
+                return plan_err!("Arrow files do not declare a range layout");
+            }
+            if ["id", "version"].iter().any(|&key| {
+                dataset[key].as_str().is_none_or(|s| s.trim().is_empty())
+                    || dataset[key] != descriptor["dataset"][key]
+            }) || BUILTINS
+                .as_object()
+                .unwrap()
+                .values()
+                .any(|spec| spec["dataset"]["id"] == dataset["id"])
+            {
+                return plan_err!("Invalid or reserved Arrow dataset reference");
+            }
+            super::arrow_input::register(&ctx, &descriptor["tables"], bytes)?;
         }
     }
 

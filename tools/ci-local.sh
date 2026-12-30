@@ -22,5 +22,6 @@ npm run type-check
 npm run build:wasm
 npm test
 VERIFY_TEACHING_NATIVE=true npm run pack:query
+node tools/pack-query.mjs --candidate
 node tools/check-bike-range.mjs
 npm run test:browser

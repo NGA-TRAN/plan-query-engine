@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { listDatasets, type QueryRequest } from "../../src/browser/index.ts";
 import { queryExecutor } from "../../src/core/queryEngine.ts";
+import { registry } from "../../src/datasets/catalog.ts";
 import {
   bikeShareTables,
   describeBikeRanges,
@@ -41,7 +42,7 @@ test("Bike share catalog previews and sizes match the supplied batches", () => {
     Object.fromEntries(
       catalog.tables.map(({ name, rowCount }) => [name, rowCount]),
     ),
-    { rides: 16384, stations: 24, passes: 3, neighborhoods: 4 },
+    { rides: 81920, stations: 24, passes: 3, neighborhoods: 4 },
   );
   assert.deepEqual(
     catalog.relationships
@@ -61,23 +62,33 @@ test("Bike share catalog previews and sizes match the supplied batches", () => {
   assert.ok("partitions" in rides);
   assert.deepEqual(
     rides.partitions.map((p) => p.map((b) => b.length)),
-    [Array(8).fill(1024), Array(8).fill(1024)],
+    [Array(40).fill(1024), Array(40).fill(1024)],
   );
   const rows = rides.partitions.flat(2);
-  assert.equal(new Set(rows.map((r) => r.ride_id)).size, 16384);
-  assert.equal(rows.filter((r) => r.pass_id === null).length, 964);
-  assert.equal(rows.filter((r) => r.station_id === 1).length, 4096);
+  assert.equal(new Set(rows.map((r) => r.ride_id)).size, 81920);
+  assert.equal(rows.filter((r) => r.pass_id === null).length, 4819);
+  assert.equal(rows.filter((r) => r.station_id === 1).length, 20480);
   assert.equal(new Set(rows.map((r) => r.station_id)).size, 22);
 });
 
 test("four aligned Bike ranges preserve all rows and order across batches", () => {
   const { rangeTables } = listDatasets()[1];
   assert.deepEqual(rangeTables, describeBikeRanges());
+  const cuts = [3, 9, 16];
   assert.deepEqual(rangeTables[0].range, {
     key: "station_id",
-    cuts: [7, 13, 19],
+    cuts,
   });
-  assert.deepEqual(rangeTables[1].range, { key: "id", cuts: [7, 13, 19] });
+  assert.deepEqual(rangeTables[1].range, { key: "id", cuts });
+  assert.deepEqual(
+    rangeTables[0].partitions.map((p) => p.batchRows),
+    [
+      [...Array(22).fill(1024), 877],
+      [...Array(17).fill(1024), 148],
+      [...Array(20).fill(1024), 2],
+      [...Array(19).fill(1024), 1021],
+    ],
+  );
   assert.deepEqual(
     rangeTables[0].ordering?.keys.map((k) => k.name),
     ["station_id", "start_hour"],
@@ -96,7 +107,7 @@ test("four aligned Bike ranges preserve all rows and order across batches", () =
       const rows = batches.flat();
       assert.ok(rows.length > 0);
       for (const [j, row] of rows.entries()) {
-        assert.equal(Math.floor((Number(row[key]) - 1) / 6), i);
+        assert.equal(cuts.filter((cut) => Number(row[key]) >= cut).length, i);
         if (j) {
           const prev = rows[j - 1];
           assert.ok(
@@ -120,9 +131,15 @@ test("only matching Bike queries generate rows, once per layout per worker", () 
   const execute = queryExecutor(
     (_request, tables) =>
       JSON.stringify({ names: Object.keys(JSON.parse(tables)).sort() }),
-    (range) => {
-      calls.push(range);
-      return bikeShareTables(range);
+    {
+      ...registry,
+      bikeShare: {
+        ...registry.bikeShare,
+        load(range) {
+          calls.push(range);
+          return bikeShareTables(range);
+        },
+      },
     },
   );
   function run(dataset: QueryRequest["dataset"], rangeLayout = false) {
@@ -137,8 +154,8 @@ test("only matching Bike queries generate rows, once per layout per worker", () 
     });
   }
   assert.deepEqual(run(tiny), { names: ["orders", "users"] });
-  run({ ...bike, version: "2" });
-  run({ ...bike, id: "other" });
+  assert.deepEqual(run({ ...bike, version: "2" }), { names: [] });
+  assert.deepEqual(run({ ...bike, id: "other" }), { names: [] });
   assert.deepEqual(calls, []);
   const first = run(bike);
   assert.deepEqual(first, {

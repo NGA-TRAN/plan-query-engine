@@ -13,7 +13,7 @@ use datafusion::{
 use datafusion_datasource::source::DataSourceExec;
 use std::sync::Arc;
 
-const CUTS: [i32; 3] = [7, 13, 19];
+const CUTS: [i32; 3] = [3, 9, 16];
 
 #[derive(Debug)]
 pub(super) struct BikeRange {
@@ -81,7 +81,7 @@ impl TableProvider for BikeRange {
     async fn scan(
         &self,
         state: &dyn Session,
-        projection: Option<&Vec<usize>>,
+        projection: Option<&[usize]>,
         filters: &[Expr],
         limit: Option<usize>,
     ) -> Result<Arc<dyn ExecutionPlan>> {

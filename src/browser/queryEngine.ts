@@ -1,11 +1,21 @@
-import type { Engine, QueryRequest, QueryRun } from "../core/queryApi.ts";
+import type {
+  Engine,
+  EngineOptions,
+  QueryRequest,
+  QueryRun,
+} from "../core/queryApi.ts";
+import { registerIpcDatasets, type IpcInput } from "../datasets/ipc.ts";
 
 export type QueryJob = {
   request: QueryRequest;
+  ipc?: IpcInput;
   bindingsUrl: string;
   wasmUrl: string;
 };
-export type QueryReply = QueryRun | { id: string; failure: "init" | "execute" };
+export type QueryReply =
+  | { id: string; ready: true }
+  | QueryRun
+  | { id: string; failure: "init" | "execute" };
 
 /** Small port for tests and hosts supplying a separately packaged worker. */
 export type QueryWorker = {
@@ -16,10 +26,11 @@ export type QueryWorker = {
   terminate(): void;
 };
 
-type Options = {
+type Options = EngineOptions & {
   /** Trusted deployment configuration only, never query or URL parameters. */
   bindingsUrl?: string;
   wasmUrl?: string;
+  /** Legacy controller option for the query deadline. */
   timeoutMs?: number;
   createWorker?: () => QueryWorker;
 };
@@ -45,6 +56,7 @@ function asset(path: string) {
 
 function snapshot(input: QueryRequest): QueryRequest {
   const { version, id, action, sql, dataset, settings, previewRows } = input;
+  const { optimizer } = settings;
   return Object.freeze({
     version,
     id,
@@ -58,8 +70,8 @@ function snapshot(input: QueryRequest): QueryRequest {
       ...(settings.rangeLayout !== undefined && {
         rangeLayout: settings.rangeLayout,
       }),
-      ...(settings.optimizer && {
-        optimizer: Object.freeze({ ...settings.optimizer }),
+      ...(optimizer !== undefined && {
+        optimizer: Object.freeze({ ...optimizer }),
       }),
     }),
   });
@@ -82,27 +94,35 @@ function failure(
 /**
  * One active request per engine. Concurrent calls resolve with a busy error;
  * nothing is queued or implicitly cancelled. IDs must be unique per invocation.
- * The deadline includes initial loading. Dispose when the owner is destroyed.
+ * Only a new worker needs an initialization deadline.
  */
 export function createQueryEngine({
   bindingsUrl = "datafusion/plan_query_engine.js",
   wasmUrl = "datafusion/plan_query_engine_bg.wasm",
   timeoutMs = 30_000,
+  initializationTimeoutMs = 180_000,
+  queryTimeoutMs = timeoutMs,
   createWorker = browserWorker,
+  ipcDatasets = [],
 }: Options = {}): Engine {
-  if (
-    !Number.isInteger(timeoutMs) ||
-    timeoutMs < 1 ||
-    timeoutMs > 2_147_483_647
-  ) {
-    throw new RangeError("Expected a positive 32-bit timeout in milliseconds.");
+  for (const [name, ms] of Object.entries({
+    initializationTimeoutMs,
+    queryTimeoutMs,
+  })) {
+    if (!Number.isInteger(ms) || ms < 1 || ms > 2_147_483_647) {
+      throw new RangeError(
+        `${name} must be a positive 32-bit integer in milliseconds.`,
+      );
+    }
   }
 
+  const registered = registerIpcDatasets(ipcDatasets);
   let worker: QueryWorker | undefined;
   let disposed = false;
   let active:
     | {
         request: QueryRequest;
+        initializing: boolean;
         timer: ReturnType<typeof setTimeout>;
         resolve: (run: QueryRun) => void;
       }
@@ -125,6 +145,10 @@ export function createQueryEngine({
     if (active) finish(failure(active.request, message, status));
   }
 
+  function queryTimer() {
+    return setTimeout(() => stop("Query timed out."), queryTimeoutMs);
+  }
+
   function start() {
     const instance = createWorker();
     const invalidReply = () => {
@@ -135,7 +159,13 @@ export function createQueryEngine({
       if (worker !== instance || !active) return;
       if (!data || typeof data !== "object") return invalidReply();
       const { request } = active;
-      if ("failure" in data) {
+      if ("ready" in data) {
+        if (data.id !== request.id || !active.initializing) return;
+        if (data.ready !== true) return invalidReply();
+        clearTimeout(active.timer);
+        active.initializing = false;
+        active.timer = queryTimer();
+      } else if ("failure" in data) {
         if (data.id !== request.id) return;
         stop(
           data.failure === "init"
@@ -164,6 +194,15 @@ export function createQueryEngine({
 
   return {
     async execute(input) {
+      // Object spread would silently turn e.g. [] into {}.
+      const { optimizer } = input.settings;
+      if (
+        optimizer !== undefined &&
+        (!optimizer ||
+          typeof optimizer !== "object" ||
+          ![null, Object.prototype].includes(Object.getPrototypeOf(optimizer)))
+      )
+        return failure(input, "settings.optimizer must be a plain object");
       const request = snapshot(input);
       if (disposed) return failure(request, "Query engine is disposed.");
       if (active)
@@ -172,12 +211,38 @@ export function createQueryEngine({
           "Query engine is busy. Wait or cancel the active query.",
         );
 
+      // Leave JSON scalars (even invalid strings/null) to the binding for
+      // setting-specific diagnostics. Reject values lost in transit here.
+      for (const [name, value] of Object.entries(
+        request.settings.optimizer ?? {},
+      )) {
+        if (
+          value !== null &&
+          typeof value !== "boolean" &&
+          typeof value !== "string" &&
+          !Number.isFinite(value)
+        )
+          return failure(
+            request,
+            `Optimizer setting ${name} must be a boolean or finite integer`,
+          );
+      }
+
       return new Promise<QueryRun>((resolve) => {
-        const timer = setTimeout(() => stop("Query timed out."), timeoutMs);
-        active = { request, resolve, timer };
+        const initializing = !worker;
+        const timer = initializing
+          ? setTimeout(
+              () => stop("DataFusion initialization timed out."),
+              initializationTimeoutMs,
+            )
+          : queryTimer();
+        active = { request, resolve, initializing, timer };
         try {
+          const { id, version } = request.dataset;
+          const ipc = registered.get(JSON.stringify([id, version]));
           const job = {
             request,
+            ...(ipc && { ipc }),
             bindingsUrl: asset(bindingsUrl),
             wasmUrl: asset(wasmUrl),
           };
@@ -195,6 +260,7 @@ export function createQueryEngine({
     },
     dispose() {
       disposed = true;
+      registered.clear();
       stop("Query engine disposed.", "cancelled");
     },
   };

@@ -30,16 +30,24 @@ export function checkPlan(physical, join) {
   );
   assert.match(
     physical,
-    /AggregateExec: mode=SinglePartitioned, .*start_hour.*ordering_mode=Sorted/,
+    /AggregateExec: mode=SinglePartitioned, .*start_hour.*group_clustering_mode=Full/,
+  );
+  assert.match(
+    physical,
+    /partition_sizes=\[23, 18, 21, 20\], output_ordering=station_id@0 ASC, start_hour@1 ASC/,
   );
   if (join) {
     assert.match(
       physical,
-      /HashJoinExec: mode=Partitioned.*\n +DataSourceExec: .+output_ordering=id@0 ASC\n[^]*ordering_mode=Sorted/,
+      /AggregateExec: mode=SinglePartitioned, .*group_clustering_mode=Partial\(\[0\]\)\n +HashJoinExec/,
+    );
+    assert.match(
+      physical,
+      /HashJoinExec: mode=Partitioned.*\n +DataSourceExec: .+output_ordering=id@0 ASC\n[^]*group_clustering_mode=Full/,
     );
   } else {
     assert.doesNotMatch(physical, /JoinExec/);
-    assert.equal(physical.match(/ordering_mode=Sorted/g)?.length, 2);
+    assert.equal(physical.match(/group_clustering_mode=Full/g)?.length, 2);
   }
 }
 
@@ -83,14 +91,17 @@ if (import.meta.main) {
   FROM hourly h JOIN rides r ON h.station_id = r.station_id AND h.start_hour = r.start_hour
   GROUP BY h.station_id, h.start_hour, h.trips`);
   const tables = bikeShareTables(true);
+  const mixed = execute(bikeShareTables(), false, queries);
   const baseline = execute(tables, false, queries);
   const plans = execute(tables, true, queries);
   for (const [i, run] of plans.entries()) {
     console.log(run.physicalPlan ?? run.diagnostics);
     assert.equal(run.status, "ok");
-    assert.equal(run.engineVersion, "55.2.0");
+    assert.equal(run.engineVersion, "56.0.0");
     assert.equal(run.result.truncated, false);
     assert.deepEqual(run.result.rows.sort(), baseline[i].result.rows.sort());
+    assert.deepEqual(run.result.rows, mixed[i].result.rows.sort());
+    assert.match(mixed[i].physicalPlan, /partition_sizes=\[20, 20, 20, 20\]/);
     assert.match(baseline[i].physicalPlan, /RepartitionExec/);
     if (i === 2) {
       assert.match(

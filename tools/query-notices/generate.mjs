@@ -85,7 +85,7 @@ export function collectCrates() {
   const runtime = tree("normal,no-proc-macro");
   const build = tree("normal,build");
   const crates = packages.filter((p) => p.id !== graph.root);
-  const arrow = crates.find((p) => p.name === "arrow");
+  const objectStore = crates.find((p) => p.name === "object_store");
   const result = crates.map(
     ({ name, version, manifest_path, license, source }) => {
       assert.equal(
@@ -100,10 +100,11 @@ export function collectCrates() {
       );
       const files = sourceFiles(dir, [...names, ...(nested[name] ?? [])]);
       if (key === "flatbuffers v25.12.19" && !files.length) {
-        // Upstream Apache-2.0 text; the Rust crate omits the repository LICENSE.
+        // FlatBuffers omits its repository LICENSE. Use matching standalone
+        // Apache terms, not Arrow 60's additional file-specific MIT notice.
         files.push({
           name: "Apache-2.0",
-          text: read(join(dirname(arrow.manifest_path), "LICENSE.txt")),
+          text: read(join(dirname(objectStore.manifest_path), "LICENSE.txt")),
         });
       }
       return { name, version, license, runtime: runtime.has(key), files };
