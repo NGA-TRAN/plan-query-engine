@@ -130,7 +130,7 @@ test("Bike share joins preserve quiet stations, nulls and aggregate counts", () 
   assert.equal(groups.totalRows, 12);
   assert.equal(
     groups.rows.reduce((sum, row) => sum + Number(row[2]), 0),
-    16384 - 964,
+    81920 - 4819,
   );
   const stations = run("station-activity");
   assert.equal(stations.totalRows, 24);
@@ -138,7 +138,7 @@ test("Bike share joins preserve quiet stations, nulls and aggregate counts", () 
     ["23", "Dock 23", "0", null],
     ["24", "Dock 24", "0", null],
   ]);
-  assert.deepEqual(run("long-mornings").rows, [["277", "23686"]]);
+  assert.deepEqual(run("long-mornings").rows, [["1382", "118163"]]);
 });
 
 test("aligned Bike ranges avoid repartitioning without changing results", () => {
@@ -166,6 +166,7 @@ test("aligned Bike ranges avoid repartitioning without changing results", () => 
     const run = ok(query);
     assert.equal(run.result!.totalRows, 22);
     assert.deepEqual(run.result!.rows.sort(), control.result!.rows.sort());
+    assert.equal(run.result!.rows.find(([id]) => id === "1")?.at(-1), "1366");
     for (const plan of [
       run.physicalPlan!,
       ok({ ...query, action: "explain" }).physicalPlan!,
