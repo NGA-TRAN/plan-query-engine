@@ -32,7 +32,10 @@ export function checkPlan(physical, join) {
     physical,
     /AggregateExec: mode=SinglePartitioned, .*start_hour.*group_clustering_mode=Full/,
   );
-  assert.match(physical, /output_ordering=station_id@0 ASC, start_hour@1 ASC/);
+  assert.match(
+    physical,
+    /partition_sizes=\[23, 18, 21, 20\], output_ordering=station_id@0 ASC, start_hour@1 ASC/,
+  );
   if (join) {
     assert.match(
       physical,
@@ -88,6 +91,7 @@ if (import.meta.main) {
   FROM hourly h JOIN rides r ON h.station_id = r.station_id AND h.start_hour = r.start_hour
   GROUP BY h.station_id, h.start_hour, h.trips`);
   const tables = bikeShareTables(true);
+  const mixed = execute(bikeShareTables(), false, queries);
   const baseline = execute(tables, false, queries);
   const plans = execute(tables, true, queries);
   for (const [i, run] of plans.entries()) {
@@ -96,6 +100,8 @@ if (import.meta.main) {
     assert.equal(run.engineVersion, "56.0.0");
     assert.equal(run.result.truncated, false);
     assert.deepEqual(run.result.rows.sort(), baseline[i].result.rows.sort());
+    assert.deepEqual(run.result.rows, mixed[i].result.rows.sort());
+    assert.match(mixed[i].physicalPlan, /partition_sizes=\[20, 20, 20, 20\]/);
     assert.match(baseline[i].physicalPlan, /RepartitionExec/);
     if (i === 2) {
       assert.match(

@@ -44,7 +44,7 @@ function expectedRows({ rides, stations, passes, neighborhoods }) {
         b[3] - a[3] || a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]),
     ),
     "station-activity": activity.sort((a, b) => a[2] - b[2] || a[0] - b[0]),
-    "long-mornings": [["277", "23686"]],
+    "long-mornings": [["1382", "118163"]],
   };
 }
 
@@ -190,6 +190,7 @@ export async function checkTeaching({ asset, wasm, bindings, shop, bike }) {
       settings: { ...settings, rangeLayout: false },
     });
     assert.match(control.physicalPlan, /RepartitionExec/);
+    assert.match(control.physicalPlan, /partition_sizes=\[20, 20, 20, 20\]/);
     const response = await run({ sql, settings });
     assert.equal(response.result.totalRows, 22);
     assert.deepEqual(response.result.rows.sort(), control.result.rows.sort());
@@ -262,5 +263,5 @@ export async function checkTeaching({ asset, wasm, bindings, shop, bike }) {
   const recovered = await run({
     sql: "SELECT COUNT(*) FROM rides WHERE pass_id IS NULL",
   });
-  assert.deepEqual(recovered.result.rows, [["964"]]);
+  assert.deepEqual(recovered.result.rows, [["4819"]]);
 }

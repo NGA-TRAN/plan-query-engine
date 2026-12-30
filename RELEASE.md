@@ -4,6 +4,14 @@ Source visibility, npm distribution and adoption by a host are separate
 decisions. This repository has no publishing workflow. Keep the root npm
 manifest private and Cargo publishing disabled.
 
+## Bike share fixture handoff
+
+The dataset reference is still `bike-share` v1, but the 81,920-ride
+fixture changes preset answers, range cuts and scan batch counts. Refresh
+prepared plans and examples before host adoption. Ship the worker, catalog
+and WASM together: the native range validator checks the new cuts. Pin the
+previous engine package for examples that require the 16,384-ride fixture.
+
 ## 0.1.0-alpha.4 — Plan Visualizer handoff
 
 The [timeout options](README.md#startup-and-query-timeouts) are additive to

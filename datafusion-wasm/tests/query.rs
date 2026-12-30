@@ -106,7 +106,7 @@ fn bike_ranges_include_split_points_and_validate_order_across_batches() {
     input["previewRows"] = json!(5);
     let ids = json!({
         "columns": [{"name": "id", "type": "int32"}],
-        "partitions": [[[{"id": 6}]], [[{"id": 7}]], [[{"id": 13}]], [[{"id": 19}]]]
+        "partitions": [[[{"id": 2}]], [[{"id": 3}]], [[{"id": 9}]], [[{"id": 16}]]]
     });
     let mut tables = json!({
         "stations": ids,
@@ -118,10 +118,10 @@ fn bike_ranges_include_split_points_and_validate_order_across_batches() {
                 {"name": "start_hour", "type": "int32"}
             ],
             "partitions": [
-                [[{"station_id": 6, "start_hour": 1}]],
-                [[{"station_id": 7, "start_hour": 2}], [{"station_id": 7, "start_hour": 3}]],
-                [[{"station_id": 13, "start_hour": 4}]],
-                [[{"station_id": 19, "start_hour": 5}]]
+                [[{"station_id": 2, "start_hour": 1}]],
+                [[{"station_id": 3, "start_hour": 2}], [{"station_id": 3, "start_hour": 3}]],
+                [[{"station_id": 9, "start_hour": 4}]],
+                [[{"station_id": 16, "start_hour": 5}]]
             ]
         }
     });
@@ -129,7 +129,7 @@ fn bike_ranges_include_split_points_and_validate_order_across_batches() {
     assert_eq!(run["status"], "ok", "{run}");
     assert_eq!(
         run["result"]["rows"],
-        json!([["6"], ["7"], ["7"], ["13"], ["19"]])
+        json!([["2"], ["3"], ["3"], ["9"], ["16"]])
     );
     tables["rides"]["partitions"][1][1][0]["start_hour"] = json!(1);
     let error = query(&input, &tables);
