@@ -71,7 +71,7 @@ test("the catalog suggests a learning progression independent of catalog order",
   assert.deepEqual(
     catalog.map(({ dataset, learning }) => [dataset.id, learning?.focus]),
     [
-      ["tiny-shop", "Individual operators"],
+      ["tiny-shop", "How operators work"],
       ["medium-shop", "Parallel execution"],
       ["bike-share", "Data layout and optimization"],
     ],

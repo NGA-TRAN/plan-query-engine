@@ -14,7 +14,7 @@ const tinyShop: DatasetManifest = {
   label: "Tiny shop",
   learning: {
     order: 1,
-    focus: "Individual operators",
+    focus: "How operators work",
     description: "Follow eight orders through a query plan, one row at a time.",
     objectives: [
       "Trace which rows a scan reads and a filter keeps.",

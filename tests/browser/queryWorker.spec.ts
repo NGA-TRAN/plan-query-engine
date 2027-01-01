@@ -348,6 +348,72 @@ test("resolution is lazy, immutable and independent of later edits, queries and 
   expect(orders.partitions[0].batches[2][1]).toEqual([108, 1, "west", 50]);
 });
 
+test("v2 Run resolves identical plan text to the original scan slots after later requests", async ({
+  page,
+}) => {
+  const { engine } = await openEngine(page);
+  const request: QueryRequest = {
+    ...shop("first"),
+    sql: "SELECT id FROM orders",
+    settings: { targetPartitions: 1, batchSize: 4 },
+    previewRows: 1,
+    simulationInputs: { version: 2 },
+  };
+  const { first, second, stale, inputs } = await engine.evaluate(
+    async (controller, input) => {
+      const first = await controller.execute(input);
+      input.sql = "SELECT amount FROM orders";
+      input.id = "second";
+      const second = await controller.execute(input);
+      const resolve = controller.resolveSimulationInputs!;
+      const stale = await resolve(structuredClone(first));
+      const inputs = [await resolve(first), await resolve(second)];
+      controller.dispose();
+      return { first, second, stale, inputs: structuredClone(inputs) };
+    },
+    request,
+  );
+  expect(first.result).toMatchObject({
+    rows: [["101"]],
+    totalRows: 8,
+    truncated: true,
+  });
+  expect(second.result?.rows).toEqual([["40"]]);
+  expect(first.physicalPlan).toBe(second.physicalPlan);
+  expect(stale).toMatchObject({
+    status: "unavailable",
+    reason: "STALE_BINDING",
+  });
+  for (const [i, run] of [first, second].entries()) {
+    const binding = run.simulationInputs;
+    if (binding?.status !== "available") throw new Error("Missing Run binding");
+    expect(binding).not.toHaveProperty("tables");
+    expect(inputs[i]).toMatchObject({
+      version: 2,
+      status: "available",
+      bindingId: binding.bindingId,
+      planFingerprint: createHash("sha256")
+        .update(run.physicalPlan!)
+        .digest("hex"),
+      physicalPlan: run.physicalPlan,
+      request: run.request,
+      scans: [
+        {
+          path: [],
+          table: "orders",
+          outputSchema: [{ sourceIndex: i === 0 ? 0 : 3 }],
+        },
+      ],
+    });
+    expect(inputs[i]).not.toHaveProperty("result");
+    const payload = inputs[i];
+    if (payload.status !== "available") throw new Error(payload.message);
+    expect(
+      payload.tables[0].partitions[0].batches.map((b) => b.length),
+    ).toEqual([3, 3, 2]);
+  }
+});
+
 test("v2 resolution keeps the original Explain and Analyze output separate from playback", async ({
   page,
 }) => {
@@ -681,12 +747,17 @@ test("v2 resolves both Bike layouts from one worker, including cuts and physical
   }, new URL("app/engine/index.js", page.url()).href);
   const result = await engine.evaluate(async (controller, sql) => {
     const runs = [];
-    for (const rangeLayout of [false, true]) {
+    for (const [action, rangeLayout] of [
+      ["explain", false],
+      ["analyze", true],
+      ["run", false],
+      ["run", true],
+    ] as const) {
       const run = await controller.execute({
         version: 1,
-        id: String(rangeLayout),
+        id: `${action}-${rangeLayout}`,
         dataset: { id: "bike-share", version: "1" },
-        action: rangeLayout ? "analyze" : "explain",
+        action,
         sql,
         previewRows: 0,
         settings: { rangeLayout, targetPartitions: 4, batchSize: 1024 },
@@ -732,6 +803,7 @@ test("v2 resolves both Bike layouts from one worker, including cuts and physical
     return summaries;
   }, preset.sql);
   expect(page.workers()).toHaveLength(1);
+  expect(result.slice(2)).toEqual(result.slice(0, 2));
   for (const summary of result)
     expect(summary).toMatchObject({
       valid: true,

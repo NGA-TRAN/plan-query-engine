@@ -159,11 +159,14 @@ async fn execute(request: &Value, input: Input<'_>) -> Result<Value> {
         )
         .build_arc()?;
     let dataset = &request["dataset"];
+    let action = request["action"].as_str();
     let requested = request.get("simulationInputs").is_some();
     let version = request["simulationInputs"]["version"].as_u64().unwrap_or(0);
     let capture = (requested
-        && matches!(version, 1 | 2)
-        && matches!(request["action"].as_str(), Some("explain" | "analyze"))
+        && matches!(
+            (version, action),
+            (1 | 2, Some("explain" | "analyze")) | (2, Some("run"))
+        )
         && BUILTINS.as_object().unwrap().values().any(|spec| {
             &spec["dataset"] == dataset
                 && spec["simulationInputs"]
@@ -172,7 +175,8 @@ async fn execute(request: &Value, input: Input<'_>) -> Result<Value> {
         })
         && matches!(input, Input::Inline(_)))
     .then(|| Arc::new(Capture::new(version == 2)));
-    let ctx = if let Some(observer) = &capture {
+    // Run owns the executable plan directly; only Explain/Analyze need the optimizer hook.
+    let ctx = if let Some(observer) = capture.as_ref().filter(|_| action != Some("run")) {
         SessionContext::new_with_state(
             SessionStateBuilder::new()
                 .with_config(config)
@@ -220,8 +224,8 @@ async fn execute(request: &Value, input: Input<'_>) -> Result<Value> {
     ) {
         return plan_err!("Remove EXPLAIN or EXPLAIN ANALYZE and select the corresponding action");
     }
-    let mut payload = match request["action"].as_str() {
-        Some("run") => run(frame, &ctx, preview_rows).await,
+    let mut payload = match action {
+        Some("run") => run(frame, &ctx, preview_rows, capture.as_deref()).await,
         Some("explain") => explain(frame, false).await,
         Some("analyze") => explain(frame, true).await,
         _ => plan_err!("Expected run, explain or analyze"),
@@ -231,7 +235,7 @@ async fn execute(request: &Value, input: Input<'_>) -> Result<Value> {
             Some(observer) => observer.finish(&mut payload, ctx.state().config(), range),
             None => super::simulation::unavailable(
                 "UNSUPPORTED_REQUEST",
-                "This simulation version, dataset or action is unsupported. Use Explain or Analyze on a supported built-in dataset.",
+                "This simulation version, dataset or action is unsupported. Use v2 for Run, Explain or Analyze on a supported built-in dataset.",
             ),
         };
         if version == 2 {
@@ -275,10 +279,19 @@ pub(super) fn schema_fields(schema: &Schema) -> Value {
         .collect()
 }
 
-async fn run(frame: DataFrame, ctx: &SessionContext, limit: usize) -> Result<Value> {
+async fn run(
+    frame: DataFrame,
+    ctx: &SessionContext,
+    limit: usize,
+    capture: Option<&Capture>,
+) -> Result<Value> {
     let plan = frame.create_physical_plan().await?;
     let physical = displayable(plan.as_ref()).indent(false).to_string();
     let fields = schema_fields(&plan.schema());
+    if let Some(capture) = capture {
+        // Bind the exact tree passed to execute_stream before it consumes the plan.
+        capture.observe(plan.as_ref(), physical.clone());
+    }
 
     // execute_stream drains all root partitions. Never rewrite the query
     // with LIMIT, nor retain batches after the preview is full.
@@ -451,11 +464,11 @@ mod tests {
                 let frame = ctx
                     .sql("SELECT id, NULL AS missing, '' AS blank FROM t")
                     .await?;
-                let full = run(frame.clone(), &ctx, 2).await?;
+                let full = run(frame.clone(), &ctx, 2, None).await?;
                 let mut rows = full["result"]["rows"].as_array().unwrap().clone();
                 rows.sort_by_key(|row| row[0].to_string());
                 assert_eq!(rows, [json!(["1", null, ""]), json!(["2", null, ""])]);
-                let limited = run(frame, &ctx, 1).await?;
+                let limited = run(frame, &ctx, 1, None).await?;
                 assert_eq!(limited["physicalPlan"], full["physicalPlan"]);
                 assert_eq!(limited["result"]["rows"].as_array().unwrap().len(), 1);
                 assert_eq!(limited["result"]["totalRows"], 2);

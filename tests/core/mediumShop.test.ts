@@ -136,7 +136,7 @@ test("Medium shop binds every original batch once, including regrouped short tai
 });
 
 test("v2 binds the nullable order ID by slot, not the duplicate customer ID name", () => {
-  for (const action of ["explain", "analyze"] as const) {
+  for (const action of ["run", "explain", "analyze"] as const) {
     const run = query("customer-orders", {
       action,
       simulationInputs: { version: 2 },

@@ -49,7 +49,7 @@ export type QueryRequest = {
     rangeLayout?: boolean;
   };
   previewRows: number;
-  /** Experimental: v1 shop scans; v2 adds physical node schemas and properties. */
+  /** Experimental: v2 supports Run, Explain and Analyze. V1 is shop Explain/Analyze only. */
   simulationInputs?: { version: 1 | 2 };
 };
 export type ResultPreview = {

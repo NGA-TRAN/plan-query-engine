@@ -319,7 +319,7 @@ export function createQueryEngine({
       if (!run.simulationInputs)
         return unavailable(
           "METADATA_UNAVAILABLE",
-          "Request simulation inputs when submitting Explain or Analyze.",
+          "Request simulation inputs v2 when submitting Run, Explain or Analyze.",
           version,
         );
       if (!bindings.has(run))

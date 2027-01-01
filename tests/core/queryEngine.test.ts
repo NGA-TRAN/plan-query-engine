@@ -82,6 +82,26 @@ test("v1 smoke fixture returns only the requested result or plans", () => {
   assert.equal(analyzed.result, undefined);
 });
 
+test("Run preserves output when simulation is unsupported and never binds execution failures", () => {
+  const legacy = ok({ simulationInputs: { version: 1 } });
+  assert.deepEqual(legacy.result, ok().result);
+  assert.equal(legacy.simulationInputs?.status, "unavailable");
+  const sql = "SELECT * FROM generate_series(1, 3)";
+  const unbound = ok({ sql, simulationInputs: { version: 2 } });
+  assert.deepEqual(unbound.result, ok({ sql }).result);
+  assert.equal(unbound.simulationInputs?.status, "unavailable");
+  assert.equal(unbound.simulationInputs.reason, "UNSUPPORTED_SOURCE");
+  const failed = executeQuery(
+    request({
+      sql: "SELECT amount / (id - id) FROM orders",
+      simulationInputs: { version: 2 },
+    }),
+  );
+  assert.equal(failed.status, "error");
+  assert.equal(failed.simulationInputs, undefined);
+  assert.equal(failed.result, undefined);
+});
+
 test("Explain plans without evaluating rows; Analyze propagates execution errors", () => {
   const sql = "SELECT CAST(region AS INT) AS x FROM orders";
   assert.match(ok({ sql, action: "explain" }).physicalPlan!, /DataSourceExec/);
@@ -243,10 +263,12 @@ test("escaped preview bytes are capped without stopping the count", () => {
   assert.equal(result.rows.at(-1)![0], '"'.repeat(1024));
   const oversized = ok({
     sql: "SELECT repeat(region, 300000) AS text FROM orders WHERE id = 101",
-  }).result!;
-  assert.deepEqual(oversized.rows, []);
-  assert.equal(oversized.truncated, true);
-  assert.equal(oversized.totalRows, 1);
+    simulationInputs: { version: 2 },
+  });
+  assert.equal(oversized.simulationInputs?.status, "available");
+  assert.deepEqual(oversized.result!.rows, []);
+  assert.equal(oversized.result!.truncated, true);
+  assert.equal(oversized.result!.totalRows, 1);
 });
 
 test("preview bounds never become SQL LIMIT or drop root partitions", () => {

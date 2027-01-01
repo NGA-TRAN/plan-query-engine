@@ -51,6 +51,34 @@ fn run_explain_and_analyze_return_distinct_payloads() {
 }
 
 #[test]
+fn run_v2_binds_the_executed_scan_without_changing_the_preview() {
+    let tables = shop();
+    let mut input = request();
+    let plain = query(&input, &tables);
+    input["simulationInputs"] = json!({"version":2});
+    let bound = query(&input, &tables);
+    assert_eq!(bound["physicalPlan"], plain["physicalPlan"]);
+    assert_eq!(bound["result"], plain["result"]);
+    let inputs = &bound["simulationInputs"];
+    assert_eq!(inputs["status"], "available", "{bound}");
+    assert_eq!(inputs["version"], 2);
+    assert_eq!(inputs["scans"][0]["table"], "orders");
+    assert_eq!(inputs["scans"][0]["outputSchema"][0]["sourceIndex"], 0);
+    assert_eq!(
+        inputs["nodes"][0]["outputSchema"],
+        bound["result"]["fields"]
+    );
+    assert!(inputs.get("tables").is_none());
+
+    input["previewRows"] = json!(0);
+    let empty = query(&input, &tables);
+    assert_eq!(empty["result"]["rows"], json!([]));
+    assert_eq!(empty["result"]["totalRows"], 2);
+    assert_eq!(empty["result"]["truncated"], true);
+    assert_eq!(empty["simulationInputs"], *inputs);
+}
+
+#[test]
 fn native_optimizer_catalog_matches_the_browser_and_enforces_wasm_limits() {
     let catalog: Value = serde_json::from_str(&optimizer_settings()).unwrap();
     let browser: Value =

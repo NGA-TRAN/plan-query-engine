@@ -1,4 +1,5 @@
-//! Request-local final optimizer observer. Never execute, replace, or retain a plan.
+//! Observe Run's execution plan directly or Explain/Analyze's final optimizer output.
+//! Never execute, replace, or retain a plan.
 use datafusion::{
     arrow::record_batch::RecordBatch,
     catalog::TableProvider,
@@ -59,7 +60,9 @@ impl Capture {
         }
         // Analyze normally supplies only the annotated plan. This rendering was
         // taken before execution from the very input wrapped by AnalyzeExec.
-        payload["physicalPlan"] = json!(text);
+        if payload.get("physicalPlan").is_none() {
+            payload["physicalPlan"] = json!(text);
+        }
         if inputs["status"] == "available" {
             inputs["effectiveSettings"] = json!({
                 "targetPartitions":config.target_partitions(),
@@ -328,6 +331,25 @@ fn source_batch(table: &MemTable, batch: &RecordBatch) -> Option<Value> {
     None
 }
 
+impl Capture {
+    pub fn observe(&self, plan: &dyn ExecutionPlan, text: String) {
+        let mut scans = vec![];
+        let mut nodes = vec![];
+        let inputs = match self.visit(plan, &mut vec![], &mut scans, &mut nodes) {
+            Err(error) => error,
+            Ok(()) if scans.is_empty() => unavailable(
+                "NO_PHYSICAL_SCAN",
+                "The optimized plan contains no source scan.",
+            ),
+            Ok(()) if self.include_nodes => {
+                json!({"version":2,"status":"available","scans":scans,"nodes":nodes})
+            }
+            Ok(()) => json!({"version":1,"status":"available","scans":scans}),
+        };
+        self.observations.lock().unwrap().push((text, inputs));
+    }
+}
+
 impl PhysicalOptimizerRule for Capture {
     fn name(&self) -> &str {
         "capture_simulation_inputs"
@@ -341,23 +363,10 @@ impl PhysicalOptimizerRule for Capture {
         plan: Arc<dyn ExecutionPlan>,
         _: &ConfigOptions,
     ) -> Result<Arc<dyn ExecutionPlan>> {
-        let mut scans = vec![];
-        let mut nodes = vec![];
-        let inputs = match self.visit(plan.as_ref(), &mut vec![], &mut scans, &mut nodes) {
-            Err(error) => error,
-            Ok(()) if scans.is_empty() => unavailable(
-                "NO_PHYSICAL_SCAN",
-                "The optimized plan contains no source scan.",
-            ),
-            Ok(()) if self.include_nodes => {
-                json!({"version":2,"status":"available","scans":scans,"nodes":nodes})
-            }
-            Ok(()) => json!({"version":1,"status":"available","scans":scans}),
-        };
-        self.observations
-            .lock()
-            .unwrap()
-            .push((displayable(plan.as_ref()).indent(false).to_string(), inputs));
+        self.observe(
+            plan.as_ref(),
+            displayable(plan.as_ref()).indent(false).to_string(),
+        );
         Ok(plan)
     }
 }

@@ -91,7 +91,7 @@ on a non-disposed engine creates a fresh worker.
 ### Experimental simulation inputs (local build only)
 
 Build with `npm run build:wasm` then `npm run pack:query -- --experimental`.
-Use the private `.simulation.6.tgz` in `dist/`, not the published alpha. Serve
+Use the private `.simulation.7.tgz` in `dist/`, not the published alpha. Serve
 all four runtime files from the same build. The archive includes `index.d.ts`
 and `queryApi.d.ts`. The public engine API stays at version 1.
 
@@ -121,7 +121,7 @@ and `hash_join_single_partition_threshold_rows` to zero.
 ```ts
 // On submission; keep this exact completed object, not a copy or just its ID.
 const run = await engine.execute({
-  ...request, // action "explain" or "analyze"
+  ...request, // action "run", "explain" or "analyze"
   simulationInputs: { version: 2 },
 });
 
@@ -133,8 +133,18 @@ if (run.status === "ok" && engine.resolveSimulationInputs) {
 }
 ```
 
-`run.simulationInputs` reports availability before resolution. Both actions
-provide an unannotated `physicalPlan`; Analyze also keeps `measuredPlan`.
+Since `.simulation.7`, v2 supports Run, Explain and Analyze. For Run, the
+engine binds the exact physical plan it passes to execution. It does not
+replan or execute the SQL again. `previewRows` and the preview byte cap
+limit the displayed rows only, not the original input batches or total count.
+
+Keep each action's output on the original `QueryRun`: `result` for Run,
+`logicalPlan` and `physicalPlan` for Explain, and `measuredPlan` for Analyze.
+Use `physicalPlan` for the unannotated plan and `run.simulationInputs.status`
+to check availability before resolution. An unavailable binding does not
+invalidate a successful result. Failed or cancelled queries have no binding.
+The resolved payload excludes the preview, logical plan and metrics.
+
 `planFingerprint` is lowercase SHA-256 of the exact UTF-8 plan text. Different
 projections can print identically: never key a binding by this digest alone.
 `bindingId` identifies one completion. The package version, packaged WASM
@@ -142,7 +152,7 @@ digest, dataset version, layout and serialized fixture digest pin the inputs.
 `request` contains submitted settings; `effectiveSettings` includes all
 supported optimizer defaults after overrides.
 
-V1 remains available for both shops. V2 adds `nodes` in physical preorder.
+V1 remains limited to Explain and Analyze on both shops. V2 adds `nodes` in physical preorder.
 Each `path` identifies a node, with `[]` at the root. Use its `outputSchema`
 in array order, not by name. For `Partial` and `PartialReduce` aggregates,
 `stateFieldIndices` groups positions by aggregate expression. For example,
