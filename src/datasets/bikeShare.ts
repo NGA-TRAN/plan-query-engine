@@ -173,6 +173,17 @@ export function bikeShareManifest(): DatasetManifest {
     manifestVersion: 1,
     dataset: { ...builtins.bikeShare.dataset },
     label: "Bike share",
+    learning: {
+      order: 3,
+      focus: "Data layout and optimization",
+      description:
+        "Compare plans for the same rides in two layouts: mixed rows and sorted ranges.",
+      objectives: [
+        "Compare the hourly peak query across layouts without changing the SQL.",
+        "Check when station ranges let a join avoid repartitioning.",
+        "See how ordering by station and hour affects aggregation.",
+      ],
+    },
     rangeTables: structuredClone(rangeTables),
     source: {
       kind: "inline",

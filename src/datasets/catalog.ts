@@ -5,12 +5,23 @@ import {
   type DataFusionTable,
   type DatasetManifest,
 } from "./manifest.ts";
+import { mediumShopManifest, mediumShopTables } from "./mediumShop.ts";
 import { TINY_SHOP_PRESETS, TINY_SHOP_TABLES } from "./tinyShop.ts";
 
 const tinyShop: DatasetManifest = {
   manifestVersion: 1,
   dataset: builtins.tinyShop.dataset,
   label: "Tiny shop",
+  learning: {
+    order: 1,
+    focus: "Individual operators",
+    description: "Follow eight orders through a query plan, one row at a time.",
+    objectives: [
+      "Trace which rows a scan reads and a filter keeps.",
+      "See how a projection selects and renames columns.",
+      "Match orders to customers and check group totals by hand.",
+    ],
+  },
   source: {
     kind: "inline",
     attribution: "Synthetic Tiny shop v1 (src/datasets/tinyShop.ts)",
@@ -57,6 +68,11 @@ export const registry: Record<keyof typeof builtins, Registration> = {
     dataset: builtins.bikeShare.dataset,
     manifest: bikeShareManifest,
     load: bikeShareTables,
+  },
+  mediumShop: {
+    dataset: builtins.mediumShop.dataset,
+    manifest: mediumShopManifest,
+    load: mediumShopTables,
   },
 };
 

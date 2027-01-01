@@ -33,12 +33,16 @@ test("every registered loader and manifest matches the embedded table contract",
   }
 });
 
-test("the public catalog supplies both inline datasets and Tiny shop presets", () => {
+test("the public catalog appends Medium shop without moving existing datasets", () => {
   assert.equal(apiVersion, 1);
   const catalog = listDatasets();
   assert.deepEqual(
     catalog.map((m) => m.dataset),
-    [tiny, { id: "bike-share", version: "1" }],
+    [
+      tiny,
+      { id: "bike-share", version: "1" },
+      { id: "medium-shop", version: "1" },
+    ],
   );
   const [manifest] = catalog;
   assert.equal(manifest.manifestVersion, 1);
@@ -52,6 +56,25 @@ test("the public catalog supplies both inline datasets and Tiny shop presets", (
   assert.deepEqual(
     manifest.presets.slice(TINY_SHOP_PRESETS.length).map((preset) => preset.id),
     ["generated-series", "values"],
+  );
+});
+
+test("the catalog suggests a learning progression independent of catalog order", () => {
+  const catalog = listDatasets();
+  for (const { learning } of catalog) {
+    assert.ok(learning);
+    assert.ok(learning.description.trim());
+    assert.ok(learning.objectives.length > 0);
+    assert.ok(learning.objectives.every((objective) => objective.trim()));
+  }
+  catalog.sort((a, b) => a.learning!.order - b.learning!.order);
+  assert.deepEqual(
+    catalog.map(({ dataset, learning }) => [dataset.id, learning?.focus]),
+    [
+      ["tiny-shop", "Individual operators"],
+      ["medium-shop", "Parallel execution"],
+      ["bike-share", "Data layout and optimization"],
+    ],
   );
 });
 
@@ -159,6 +182,8 @@ test("editing a catalog snapshot cannot change future reads", () => {
   const before = listDatasets();
   for (const manifest of listDatasets()) {
     manifest.dataset.version = "edited";
+    manifest.learning!.objectives.pop();
+    manifest.learning!.order = 99;
     manifest.tables[0].preview[0][0] = null;
     manifest.presets[0].sql = "SELECT 0";
     if (manifest.rangeTables) manifest.rangeTables[0].range!.cuts.pop();

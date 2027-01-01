@@ -49,8 +49,8 @@ export type QueryRequest = {
     rangeLayout?: boolean;
   };
   previewRows: number;
-  /** Experimental: opt in when submitting Tiny shop Explain or Analyze. */
-  simulationInputs?: { version: 1 };
+  /** Experimental: v1 shop scans; v2 adds physical node schemas and properties. */
+  simulationInputs?: { version: 1 | 2 };
 };
 export type ResultPreview = {
   fields: Field[];
@@ -67,7 +67,7 @@ export type QueryRun = {
   logicalPlan?: string;
   physicalPlan?: string;
   measuredPlan?: string;
-  simulationInputs?: SimulationInputsV1;
+  simulationInputs?: SimulationInputsV1 | SimulationInputsV2;
   diagnostics: string[];
 };
 
@@ -149,11 +149,127 @@ export type ResolvedSimulationInputsV1 =
       }
     >;
 
+export type SimulationValue = number | bigint | string | boolean | null;
+export type SimulationKey = {
+  expression: string;
+  /** Position in this node's output, or null for a computed expression. */
+  outputIndex: number | null;
+};
+export type SimulationSortKey = SimulationKey & {
+  descending: boolean;
+  nullsFirst: boolean;
+};
+export type SimulationPartitioning =
+  | { kind: "unknown" | "roundRobin"; count: number }
+  | {
+      kind: "hash";
+      count: number;
+      expressions: string[];
+      keys: SimulationKey[];
+    }
+  | {
+      kind: "range";
+      count: number;
+      keys: SimulationSortKey[];
+      /** Effective cuts in key order. Lower bound inclusive, upper exclusive. */
+      splitPoints: SimulationValue[][];
+      boundary: "equal-goes-right";
+    };
+export type SimulationAggregateArgumentV2 =
+  /** Zero-based position in the immediate physical child's outputSchema. */
+  | { kind: "column"; inputIndex: number }
+  /** Arrow type and value, including bigint for Int64/UInt64 and null for SQL NULL. */
+  | { kind: "literal"; type: string; value: SimulationValue }
+  /** Physical cast, including coercions inserted by the optimizer. */
+  | { kind: "cast"; type: string; input: SimulationAggregateArgumentV2 }
+  /** Computed input. Text is for display; children are in physical expression order. */
+  | {
+      kind: "expression";
+      expression: string;
+      children: SimulationAggregateArgumentV2[];
+    };
+export type SimulationNodeV2 = {
+  path: number[];
+  operator: string;
+  /** Arrow field positions are authoritative, including duplicates and partial states. */
+  outputSchema: Field[];
+  partitioning: SimulationPartitioning;
+  ordering: { scope: "partition" | "global"; keys: SimulationSortKey[] } | null;
+  aggregateMode?:
+    | "Partial"
+    | "PartialReduce"
+    | "Final"
+    | "FinalPartitioned"
+    | "Single"
+    | "SinglePartitioned";
+  /** Physical aggregate order, then accumulator input order. Merge stages read state slots. */
+  aggregateArguments?: SimulationAggregateArgumentV2[][];
+  /** For partial outputs, indices into outputSchema per aggregate in expression order. */
+  stateFieldIndices?: number[][];
+};
+export type SimulationScanV2 = Omit<
+  SimulationScanV1,
+  "partitioning" | "ordering"
+> & {
+  partitioning: SimulationPartitioning;
+  ordering: SimulationSortKey[] | null;
+};
+export type SimulationManifestV2 = Omit<
+  SimulationManifestV1,
+  "version" | "dataset" | "effectiveSettings" | "scans"
+> & {
+  version: 2;
+  dataset: DatasetRef & {
+    layout: "default" | "mixed" | "sorted-ranges";
+    fingerprint: string;
+  };
+  effectiveSettings: Omit<
+    SimulationManifestV1["effectiveSettings"],
+    "rangeLayout"
+  > & { rangeLayout: boolean };
+  nodes: SimulationNodeV2[];
+  scans: SimulationScanV2[];
+};
+export type SimulationUnavailableV2 = Omit<
+  SimulationUnavailableV1,
+  "version"
+> & { version: 2 };
+export type SimulationInputsV2 = SimulationManifestV2 | SimulationUnavailableV2;
+export type SimulationTableV2 = Omit<SimulationTableV1, "partitions"> & {
+  /** Int64 and UInt64 cells use bigint, never rounded numbers. */
+  partitions: { batches: SimulationValue[][][] }[];
+  /** Original layout only. The optimized scan may no longer guarantee either property. */
+  sourceRange?: { key: string; cuts: number[]; boundary: "equal-goes-right" };
+  sourceOrdering?: TableManifest["ordering"];
+};
+export type ResolvedSimulationInputsV2 =
+  | SimulationUnavailableV2
+  | Immutable<
+      SimulationManifestV2 & {
+        request: QueryRequest;
+        engineVersion: string;
+        physicalPlan: string;
+        tables: SimulationTableV2[];
+      }
+    >;
+export type ResolvedSimulationInputs =
+  ResolvedSimulationInputsV1 | ResolvedSimulationInputsV2;
+
 type ColumnRef = { table: string; column: string };
+/** Display guidance for a dataset, not a prediction about a particular query. */
+export type DatasetLearning = {
+  /** Suggested teaching order, lowest first. Not a catalog index or dataset ID. */
+  order: number;
+  focus: string;
+  description: string;
+  objectives: string[];
+};
+
 export type DatasetManifest = {
   manifestVersion: 1;
   dataset: DatasetRef;
   label: string;
+  learning?: DatasetLearning;
   relationships: { from: ColumnRef; to: ColumnRef }[];
   presets: { id: string; label: string; sql: string; rangeLayout?: boolean }[];
   rangeTables?: TableManifest[];
@@ -180,7 +296,7 @@ export type TableManifest = {
 export type Engine = {
   execute(request: QueryRequest): Promise<QueryRun>;
   /** Pass the original completed run to the engine that issued it. */
-  resolveSimulationInputs?(run: QueryRun): Promise<ResolvedSimulationInputsV1>;
+  resolveSimulationInputs?(run: QueryRun): Promise<ResolvedSimulationInputs>;
   cancel(id: string): void;
   dispose(): void;
 };

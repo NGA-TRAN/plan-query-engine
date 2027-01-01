@@ -112,10 +112,11 @@ fn register_inline(
         let name = name.as_str().unwrap();
         let table = memory_table(name, &tables[name])?;
         if range && matches!(name, "rides" | "stations") {
-            ctx.register_table(
-                name,
-                Arc::new(super::bike_range::BikeRange::new(table, name == "rides")?),
-            )?;
+            let provider = super::bike_range::BikeRange::new(table, name == "rides")?;
+            if let Some(capture) = capture {
+                capture.register(name, provider.table.clone());
+            }
+            ctx.register_table(name, Arc::new(provider))?;
         } else {
             let table = Arc::new(table);
             if let Some(capture) = capture {
@@ -159,12 +160,18 @@ async fn execute(request: &Value, input: Input<'_>) -> Result<Value> {
         .build_arc()?;
     let dataset = &request["dataset"];
     let requested = request.get("simulationInputs").is_some();
+    let version = request["simulationInputs"]["version"].as_u64().unwrap_or(0);
     let capture = (requested
-        && request["simulationInputs"]["version"] == 1
+        && matches!(version, 1 | 2)
         && matches!(request["action"].as_str(), Some("explain" | "analyze"))
-        && dataset == &BUILTINS["tinyShop"]["dataset"]
+        && BUILTINS.as_object().unwrap().values().any(|spec| {
+            &spec["dataset"] == dataset
+                && spec["simulationInputs"]
+                    .as_u64()
+                    .is_some_and(|min| version >= min)
+        })
         && matches!(input, Input::Inline(_)))
-    .then(|| Arc::new(Capture::default()));
+    .then(|| Arc::new(Capture::new(version == 2)));
     let ctx = if let Some(observer) = &capture {
         SessionContext::new_with_state(
             SessionStateBuilder::new()
@@ -221,12 +228,15 @@ async fn execute(request: &Value, input: Input<'_>) -> Result<Value> {
     }?;
     if requested {
         payload["simulationInputs"] = match capture {
-            Some(observer) => observer.finish(&mut payload, ctx.state().config()),
+            Some(observer) => observer.finish(&mut payload, ctx.state().config(), range),
             None => super::simulation::unavailable(
                 "UNSUPPORTED_REQUEST",
-                "Simulation inputs v1 require Tiny shop Explain or Analyze.",
+                "This simulation version, dataset or action is unsupported. Use Explain or Analyze on a supported built-in dataset.",
             ),
         };
+        if version == 2 {
+            payload["simulationInputs"]["version"] = json!(2);
+        }
     }
     Ok(payload)
 }

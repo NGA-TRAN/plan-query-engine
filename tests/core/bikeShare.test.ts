@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { listDatasets, type QueryRequest } from "../../src/browser/index.ts";
 import { queryExecutor } from "../../src/core/queryEngine.ts";
+import { executeQuery } from "./dataFusion.ts";
 import { registry } from "../../src/datasets/catalog.ts";
 import {
   bikeShareTables,
@@ -13,10 +14,6 @@ const bike = { id: "bike-share", version: "1" };
 const tiny = { id: "tiny-shop", version: "1" };
 
 test("Bike share catalog previews and sizes match the supplied batches", () => {
-  assert.deepEqual(
-    listDatasets().map((d) => d.dataset),
-    [tiny, bike],
-  );
   const catalog = listDatasets()[1];
   assert.deepEqual(catalog.dataset, bike);
   assert.equal(catalog.source.kind, "inline");
@@ -124,6 +121,47 @@ test("four aligned Bike ranges preserve all rows and order across batches", () =
       base.partitions.flat(2),
     );
   }
+});
+
+test("v2 reports optimized scan guarantees rather than copying the Bike source layout", () => {
+  function scan(columns: string, targetPartitions = 4) {
+    const run = executeQuery({
+      version: 1,
+      id: `${columns}-${targetPartitions}`,
+      action: "explain",
+      dataset: bike,
+      sql: `SELECT ${columns} FROM rides`,
+      settings: { targetPartitions, batchSize: 1024, rangeLayout: true },
+      previewRows: 0,
+      simulationInputs: { version: 2 },
+    });
+    const inputs = run.simulationInputs;
+    assert.ok(inputs?.status === "available" && inputs.version === 2);
+    assert.equal(inputs.nodes.length, 1);
+    assert.deepEqual(
+      inputs.nodes[0].partitioning,
+      inputs.scans[0].partitioning,
+    );
+    return inputs.nodes[0];
+  }
+  const sorted = scan("station_id, start_hour");
+  assert.equal(sorted.partitioning.kind, "range");
+  assert.deepEqual(
+    sorted.ordering?.keys.map((k) => k.outputIndex),
+    [0, 1],
+  );
+  const reordered = scan("start_hour, station_id");
+  assert.equal(reordered.partitioning.kind, "unknown");
+  assert.deepEqual(
+    reordered.ordering?.keys.map((k) => k.outputIndex),
+    [1, 0],
+  );
+  const dropped = scan("start_hour");
+  assert.equal(dropped.partitioning.kind, "unknown");
+  assert.equal(dropped.ordering, null);
+  const regrouped = scan("station_id, start_hour", 8);
+  assert.deepEqual(regrouped.partitioning, { kind: "unknown", count: 8 });
+  assert.equal(regrouped.ordering, null);
 });
 
 test("only matching Bike queries generate rows, once per layout per worker", () => {

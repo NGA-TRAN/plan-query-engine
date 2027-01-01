@@ -98,6 +98,21 @@ fn rejects_writes_and_mismatched_fixtures() {
 }
 
 #[test]
+fn wide_fixture_integers_cross_the_json_boundary_exactly() {
+    let mut tables = shop();
+    tables["orders"] = json!({
+        "columns":[{"name":"lo","type":"int64"},{"name":"hi","type":"uint64"}],
+        "batches":[[{"lo":"-9223372036854775808","hi":"18446744073709551615"}]]
+    });
+    let mut input = request();
+    input["sql"] = json!("SELECT lo, hi FROM orders");
+    assert_eq!(
+        query(&input, &tables)["result"]["rows"],
+        json!([["-9223372036854775808", "18446744073709551615"]])
+    );
+}
+
+#[test]
 fn bike_ranges_include_split_points_and_validate_order_across_batches() {
     let mut input = request();
     input["dataset"]["id"] = json!("bike-share");
@@ -131,6 +146,20 @@ fn bike_ranges_include_split_points_and_validate_order_across_batches() {
         run["result"]["rows"],
         json!([["2"], ["3"], ["3"], ["9"], ["16"]])
     );
+    let mut explain = input.clone();
+    explain["action"] = json!("explain");
+    explain["simulationInputs"] = json!({"version":2});
+    explain["sql"] = json!("SELECT station_id, start_hour FROM rides");
+    let result = query(&explain, &tables);
+    let node = &result["simulationInputs"]["nodes"][0];
+    assert_eq!(
+        node["partitioning"]["splitPoints"],
+        json!([[3], [9], [16]]),
+        "{result}"
+    );
+    assert_eq!(node["partitioning"]["boundary"], "equal-goes-right");
+    assert_eq!(node["ordering"]["scope"], "partition");
+    assert_eq!(node["ordering"]["keys"][1]["outputIndex"], 1);
     tables["rides"]["partitions"][1][1][0]["start_hour"] = json!(1);
     let error = query(&input, &tables);
     assert_eq!(error["status"], "error");

@@ -1,12 +1,19 @@
 import type {
   QueryRun,
-  ResolvedSimulationInputsV1,
-  SimulationTableV1,
+  ResolvedSimulationInputs,
+  SimulationManifestV2,
+  SimulationTableV2,
+  SimulationValue,
   SimulationUnavailableV1,
+  SimulationUnavailableV2,
 } from "../core/queryApi.ts";
 import type { BindingRun } from "../core/queryEngine.ts";
 import { registry } from "../datasets/catalog.ts";
-import { describeInlineTable } from "../datasets/manifest.ts";
+import {
+  describeInlineTable,
+  wideInteger,
+  type DataFusionTable,
+} from "../datasets/manifest.ts";
 
 declare const __QUERY_BUILD__: {
   packageVersion: string;
@@ -16,8 +23,9 @@ declare const __QUERY_BUILD__: {
 export function unavailable(
   reason: SimulationUnavailableV1["reason"],
   message: string,
-): SimulationUnavailableV1 {
-  return { version: 1, status: "unavailable", reason, message };
+  version: 1 | 2 = 1,
+): SimulationUnavailableV1 | SimulationUnavailableV2 {
+  return { version, status: "unavailable", reason, message };
 }
 
 async function fingerprint(text: string) {
@@ -43,6 +51,7 @@ export async function completeRun(
       simulationInputs: unavailable(
         "METADATA_UNAVAILABLE",
         "The query binding did not supply simulation metadata.",
+        run.request.simulationInputs.version,
       ),
     };
   }
@@ -54,20 +63,35 @@ export async function completeRun(
         fingerprint(run.physicalPlan),
         fingerprint(source),
       ]);
-      return {
-        ...run,
-        simulationInputs: {
-          ...simulationInputs,
-          ...__QUERY_BUILD__,
-          bindingId: crypto.randomUUID(),
-          planFingerprint,
-          dataset: {
-            ...run.request.dataset,
-            layout: "default",
-            fingerprint: sourceFingerprint,
-          },
+      const identity = {
+        ...__QUERY_BUILD__,
+        bindingId: crypto.randomUUID(),
+        planFingerprint,
+        dataset: {
+          ...run.request.dataset,
+          layout: "default" as const,
+          fingerprint: sourceFingerprint,
         },
       };
+      if (
+        simulationInputs.version === 2 &&
+        run.request.dataset.id === registry.bikeShare.dataset.id
+      ) {
+        return {
+          ...run,
+          simulationInputs: {
+            ...simulationInputs,
+            ...identity,
+            dataset: {
+              ...identity.dataset,
+              layout: simulationInputs.effectiveSettings.rangeLayout
+                ? "sorted-ranges"
+                : "mixed",
+            },
+          },
+        };
+      }
+      return { ...run, simulationInputs: { ...simulationInputs, ...identity } };
     } catch {
       // E.g. Web Crypto is unavailable. Preserve the successful query.
     }
@@ -77,6 +101,7 @@ export async function completeRun(
     simulationInputs: unavailable(
       "METADATA_UNAVAILABLE",
       "Simulation requires a packaged build, physical plan and Web Crypto.",
+      simulationInputs.version,
     ),
   };
 }
@@ -89,61 +114,136 @@ export function freeze<T>(value: T): T {
   return value;
 }
 
-// Tiny shop is already bundled in the browser catalog. Resolve from the
-// pinned copy, without messaging a (possibly busy or restarted) worker.
+type Cell = Exclude<SimulationValue, bigint>;
+export function simulationCell(type: string, value: Cell): SimulationValue {
+  if (value === null || (type !== "Int64" && type !== "UInt64")) return value;
+  const integer = wideInteger(type, value);
+  if (integer === undefined) throw new Error(`Invalid ${type} fixture cell`);
+  return integer;
+}
+
+function tablesFor<T extends SimulationValue>(
+  source: Record<string, DataFusionTable>,
+  names: Set<string>,
+  cell: (type: string, value: Cell) => T,
+) {
+  return Array.from(names, (name) => {
+    const table = source[name];
+    const { fields } = describeInlineTable(name, table);
+    const partitions =
+      "partitions" in table ? table.partitions : [table.batches];
+    return {
+      name,
+      fields,
+      partitions: partitions.map((batches) => ({
+        batches: batches.map((batch) =>
+          batch.map((row) =>
+            fields.map((field) => cell(field.type, row[field.name] ?? null)),
+          ),
+        ),
+      })),
+    };
+  });
+}
+
+// Only called in the worker. Reuse the exact query input, or regenerate it
+// after worker retirement. Do not transfer the full object-row JSON.
+export async function bikeTables(
+  inputs: SimulationManifestV2,
+  cached?: string,
+) {
+  const range = inputs.effectiveSettings.rangeLayout;
+  if (
+    inputs.packageVersion !== __QUERY_BUILD__.packageVersion ||
+    inputs.wasmFingerprint !== __QUERY_BUILD__.wasmFingerprint
+  )
+    return null;
+  if (inputs.dataset.layout !== (range ? "sorted-ranges" : "mixed"))
+    return null;
+  const json = cached ?? JSON.stringify(registry.bikeShare.load(range));
+  if ((await fingerprint(json)) !== inputs.dataset.fingerprint) return null;
+  const tables: SimulationTableV2[] = tablesFor(
+    JSON.parse(json),
+    new Set(inputs.scans.map((scan) => scan.table)),
+    simulationCell,
+  );
+  if (range) {
+    const supplied = registry.bikeShare.manifest().rangeTables;
+    for (const table of tables) {
+      const spec = supplied?.find((t) => t.name === table.name);
+      if (spec?.range) {
+        table.sourceRange = { ...spec.range, boundary: "equal-goes-right" };
+        table.sourceOrdering = spec.ordering;
+      }
+    }
+  }
+  return tables;
+}
+
 export async function resolveInputs(
   run: QueryRun,
-): Promise<ResolvedSimulationInputsV1> {
+  loadBike: (
+    inputs: SimulationManifestV2,
+  ) => Promise<SimulationTableV2[] | null>,
+): Promise<ResolvedSimulationInputs> {
   const inputs = run.simulationInputs;
   if (!inputs || !run.physicalPlan || inputs.status !== "available")
     return unavailable(
       "METADATA_UNAVAILABLE",
       "No completed simulation binding.",
+      run.request.simulationInputs?.version,
     );
-  const { dataset, load } = registry.tinyShop;
+  const entry = Object.values(registry).find(
+    ({ dataset }) =>
+      dataset.id === inputs.dataset.id &&
+      dataset.version === inputs.dataset.version,
+  );
   const stale = unavailable(
     "STALE_BINDING",
-    "The package or original Tiny shop inputs no longer match.",
+    "The package or original built-in inputs no longer match.",
+    inputs.version,
   );
   if (
     typeof __QUERY_BUILD__ === "undefined" ||
     inputs.packageVersion !== __QUERY_BUILD__.packageVersion ||
     inputs.wasmFingerprint !== __QUERY_BUILD__.wasmFingerprint ||
-    inputs.dataset.id !== dataset.id ||
-    inputs.dataset.version !== dataset.version ||
-    inputs.dataset.layout !== "default"
+    !entry
   )
     return stale;
   try {
-    const source = structuredClone(load(false));
+    const completion = {
+      request: run.request,
+      engineVersion: run.engineVersion,
+      physicalPlan: run.physicalPlan,
+    };
+    if (entry === registry.bikeShare) {
+      if (inputs.version !== 2) return stale;
+      const tables = await loadBike(inputs);
+      return tables ? freeze({ ...inputs, ...completion, tables }) : stale;
+    }
+    if (inputs.dataset.layout !== "default") return stale;
+    const source = structuredClone(entry.load(false));
     if (
       (await fingerprint(JSON.stringify(source))) !== inputs.dataset.fingerprint
     )
       return stale;
-    const tables: SimulationTableV1[] = [];
-    for (const name of new Set(inputs.scans.map((scan) => scan.table))) {
-      const table = source[name];
-      const { fields } = describeInlineTable(name, table);
-      const partitions =
-        "partitions" in table ? table.partitions : [table.batches];
-      tables.push({
-        name,
-        fields,
-        partitions: partitions.map((batches) => ({
-          batches: batches.map((batch) =>
-            batch.map((row) => fields.map((field) => row[field.name] ?? null)),
-          ),
-        })),
-      });
-    }
-    return freeze({
-      ...inputs,
-      request: run.request,
-      engineVersion: run.engineVersion,
-      physicalPlan: run.physicalPlan,
-      tables,
-    });
+    const names = new Set(inputs.scans.map((scan) => scan.table));
+    return inputs.version === 2
+      ? freeze({
+          ...inputs,
+          ...completion,
+          tables: tablesFor(source, names, simulationCell),
+        })
+      : freeze({
+          ...inputs,
+          ...completion,
+          tables: tablesFor(source, names, (_, v) => v),
+        });
   } catch {
-    return stale;
+    return unavailable(
+      "METADATA_UNAVAILABLE",
+      "Could not resolve the original source batches.",
+      inputs.version,
+    );
   }
 }

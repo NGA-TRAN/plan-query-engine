@@ -28,7 +28,7 @@ const {
 const run = (cmd, args) => execFileSync(cmd, args, { stdio: "inherit" });
 
 function packageVersion(mode) {
-  return mode === "experimental" ? `${baseVersion}.simulation.2` : baseVersion;
+  return mode === "experimental" ? `${baseVersion}.simulation.6` : baseVersion;
 }
 
 export async function buildBundle(tmp, mode = "private") {

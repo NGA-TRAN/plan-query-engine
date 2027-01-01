@@ -7,7 +7,7 @@ type TableRow = Record<string, string | number | boolean | null>;
 export type DataFusionTable = {
   columns: {
     name: string;
-    type: "int32" | "int64" | "float64" | "utf8" | "boolean";
+    type: "int32" | "int64" | "uint64" | "float64" | "utf8" | "boolean";
     nullable?: boolean;
   }[];
 } & ({ batches: TableRow[][] } | { partitions: TableRow[][][] });
@@ -16,10 +16,23 @@ export type DataFusionTable = {
 const arrowTypes = {
   int32: "Int32",
   int64: "Int64",
+  uint64: "UInt64",
   float64: "Float64",
   utf8: "Utf8",
   boolean: "Boolean",
-};
+} as const;
+
+/** Wide inline cells use safe numbers or canonical decimal strings in JSON. */
+export function wideInteger(type: "Int64" | "UInt64", value: unknown) {
+  if (typeof value === "string") {
+    if (!/^(0|-?[1-9]\d{0,19})$/.test(value)) return undefined;
+  } else if (typeof value !== "number" || !Number.isSafeInteger(value))
+    return undefined;
+  const n = BigInt(value);
+  return (type === "Int64" ? BigInt.asIntN(64, n) : BigInt.asUintN(64, n)) === n
+    ? n
+    : undefined;
+}
 
 // Reject bad fixtures before the JSON reader can turn a type mismatch into
 // NULL, narrow an out-of-range integer, or receive an already rounded Int64.
@@ -37,7 +50,8 @@ function validValue(
         value <= 2147483647
       );
     case "int64":
-      return Number.isSafeInteger(value);
+    case "uint64":
+      return wideInteger(arrowTypes[column.type], value) !== undefined;
     case "float64":
       return Number.isFinite(value);
     case "utf8":

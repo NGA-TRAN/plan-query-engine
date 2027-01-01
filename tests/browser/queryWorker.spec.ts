@@ -348,6 +348,148 @@ test("resolution is lazy, immutable and independent of later edits, queries and 
   expect(orders.partitions[0].batches[2][1]).toEqual([108, 1, "west", 50]);
 });
 
+test("v2 resolution keeps the original Explain and Analyze output separate from playback", async ({
+  page,
+}) => {
+  const { engine } = await openEngine(page);
+  const request: QueryRequest = {
+    ...shop("original", "explain"),
+    simulationInputs: { version: 2 },
+  };
+  const result = await engine.evaluate(async (controller, input) => {
+    const explain = await controller.execute(input);
+    const analyze = await controller.execute({
+      ...input,
+      id: "original-analyze",
+      action: "analyze",
+    });
+    const before = structuredClone([explain, analyze]);
+    const playback = [];
+    for (const run of [explain, analyze]) {
+      const resolved = await controller.resolveSimulationInputs!(run);
+      if (resolved.status !== "available") throw new Error(resolved.message);
+      playback.push(resolved);
+    }
+    controller.dispose();
+    return { before, after: [explain, analyze], playback };
+  }, request);
+  expect(result.after).toEqual(result.before);
+  const [explain, analyze] = result.before;
+  expect(explain.logicalPlan).toContain("orders");
+  expect(explain.physicalPlan).toContain("HashJoinExec");
+  expect(analyze.measuredPlan).toMatch(/HashJoinExec.*metrics=\[/);
+  for (const inputs of result.playback) {
+    expect(inputs.physicalPlan).toBe(explain.physicalPlan);
+    expect(inputs.physicalPlan).not.toContain("metrics=[");
+    expect(inputs).not.toHaveProperty("measuredPlan");
+    expect(inputs).not.toHaveProperty("logicalPlan");
+  }
+});
+
+test("v2 carries ordered physical schemas and only original Medium shop rows", async ({
+  page,
+}) => {
+  const { engine } = await openEngine(page);
+  const request: QueryRequest = {
+    ...shop("medium", "explain"),
+    dataset: { id: "medium-shop", version: "1" },
+    sql: "SELECT region, COUNT(*) AS n, SUM(amount) AS total, AVG(amount) AS mean FROM orders GROUP BY region ORDER BY total DESC NULLS FIRST",
+    settings: { targetPartitions: 4, batchSize: 16 },
+    simulationInputs: { version: 2 },
+  };
+  const result = await engine.evaluate(async (controller, input) => {
+    const explained = await controller.execute(input);
+    const analyzed = await controller.execute({
+      ...input,
+      id: "measured",
+      action: "analyze",
+    });
+    const tiny = await controller.execute({
+      ...input,
+      id: "tiny",
+      dataset: { id: "tiny-shop", version: "1" },
+    });
+    const payload = await controller.resolveSimulationInputs!(explained);
+    controller.dispose();
+    if (payload.status !== "available" || payload.version !== 2)
+      throw new Error(JSON.stringify(payload));
+    return {
+      payload: structuredClone(payload),
+      analyzed: analyzed.simulationInputs,
+      tiny: tiny.simulationInputs,
+    };
+  }, request);
+  const { payload } = result;
+  expect(result.analyzed).toMatchObject({
+    version: 2,
+    nodes: payload.nodes,
+    planFingerprint: payload.planFingerprint,
+  });
+  expect(result.tiny).toMatchObject({
+    version: 2,
+    status: "available",
+    dataset: { id: "tiny-shop" },
+  });
+  expect(payload).not.toHaveProperty("measuredPlan");
+  expect(payload).not.toHaveProperty("result");
+  expect(payload.tables).toHaveLength(1);
+  expect(
+    payload.tables[0].partitions.map((p) => p.batches.flat().length),
+  ).toEqual([251, 173, 109, 67]);
+  expect(payload.nodes[0]).toMatchObject({
+    path: [],
+    ordering: {
+      scope: "global",
+      keys: [{ outputIndex: 2, descending: true, nullsFirst: true }],
+    },
+    outputSchema: [
+      { name: "region" },
+      { name: "n" },
+      { name: "total" },
+      { name: "mean" },
+    ],
+  });
+  const partial = payload.nodes.find((n) => n.aggregateMode === "Partial")!;
+  expect(partial.stateFieldIndices).toEqual([[1], [2], [3, 4]]);
+  const amount = { kind: "column", inputIndex: 1 };
+  expect(partial.aggregateArguments).toEqual([
+    [{ kind: "literal", type: "Int64", value: 1n }],
+    [{ kind: "cast", type: "Int64", input: amount }],
+    [{ kind: "cast", type: "Float64", input: amount }],
+  ]);
+  const final = payload.nodes.find(
+    (n) => n.aggregateMode === "FinalPartitioned",
+  )!;
+  expect(final.aggregateArguments).toEqual([
+    [{ kind: "column", inputIndex: 1 }],
+    [{ kind: "column", inputIndex: 2 }],
+    [
+      { kind: "column", inputIndex: 3 },
+      { kind: "column", inputIndex: 4 },
+    ],
+  ]);
+  expect(partial.outputSchema.map((f) => [f.name, f.type, f.nullable])).toEqual(
+    [
+      ["region", "Utf8", false],
+      ["count(Int64(1))[count]", "Int64", false],
+      ["sum(orders.amount)[sum]", "Int64", true],
+      ["avg(orders.amount)[count]", "UInt64", true],
+      ["avg(orders.amount)[sum]", "Float64", true],
+    ],
+  );
+  expect(
+    payload.nodes.find((n) => n.operator === "RepartitionExec"),
+  ).toMatchObject({
+    outputSchema: partial.outputSchema,
+    partitioning: {
+      kind: "hash",
+      count: 4,
+      keys: [{ expression: "region@0", outputIndex: 0 }],
+    },
+  });
+  expect(payload.nodes.at(-1)?.path).toEqual(payload.scans[0].path);
+});
+
 test("Explain and resolution never evaluate expressions, and preserve fetch and empty projections", async ({
   page,
 }) => {
@@ -524,6 +666,155 @@ test("registered IPC partitions match native DataFusion and stay local to their 
     truncated: true,
   });
   await engine.evaluate((controller) => controller.dispose());
+});
+
+test("v2 resolves both Bike layouts from one worker, including cuts and physical assignments", async ({
+  page,
+}) => {
+  const { engine } = await openEngine(page);
+  const preset = await page.evaluate(async (url) => {
+    const { listDatasets }: typeof import("../../src/browser/index.ts") =
+      await import(url);
+    return listDatasets()
+      .find((d) => d.dataset.id === "bike-share")!
+      .presets.find((p) => p.id === "hourly-peak-join")!;
+  }, new URL("app/engine/index.js", page.url()).href);
+  const result = await engine.evaluate(async (controller, sql) => {
+    const runs = [];
+    for (const rangeLayout of [false, true]) {
+      const run = await controller.execute({
+        version: 1,
+        id: String(rangeLayout),
+        dataset: { id: "bike-share", version: "1" },
+        action: rangeLayout ? "analyze" : "explain",
+        sql,
+        previewRows: 0,
+        settings: { rangeLayout, targetPartitions: 4, batchSize: 1024 },
+        simulationInputs: { version: 2 },
+      });
+      runs.push(run);
+    }
+    const summaries = [];
+    for (const run of runs) {
+      const payload = await controller.resolveSimulationInputs!(run);
+      if (payload.status !== "available" || payload.version !== 2)
+        throw new Error(JSON.stringify(payload));
+      const rides = payload.tables.find((t) => t.name === "rides")!;
+      const scan = payload.scans.find((s) => s.table === "rides")!;
+      const node = payload.nodes.find(
+        (n) => JSON.stringify(n.path) === JSON.stringify(scan.path),
+      )!;
+      const refs = scan.partitions.flatMap((p) => p.batches);
+      const rows = rides.partitions.flatMap((p) => p.batches.flat());
+      summaries.push({
+        layout: payload.dataset.layout,
+        range: payload.effectiveSettings.rangeLayout,
+        original: rides.partitions.map((p) => p.batches.length),
+        planned: scan.partitions.map((p) => p.batches.length),
+        assignments: new Set(
+          refs.map((b) => `${b.sourcePartition}/${b.sourceBatch}`),
+        ).size,
+        valid: refs.every(
+          (b) =>
+            rides.partitions[b.sourcePartition].batches[b.sourceBatch]
+              .length === b.rowCount,
+        ),
+        count: rows.length,
+        nulls: rows.filter((r) => r[2] === null).length,
+        tables: payload.tables.map((t) => t.name).sort(),
+        sourceRange: rides.sourceRange,
+        first: rides.partitions.map((p) => p.batches[0][0][1]),
+        ordering: node.ordering,
+        partitioning: node.partitioning,
+        frozen: Object.isFrozen(rows[0]),
+      });
+    }
+    return summaries;
+  }, preset.sql);
+  expect(page.workers()).toHaveLength(1);
+  for (const summary of result)
+    expect(summary).toMatchObject({
+      valid: true,
+      count: 81920,
+      nulls: 4819,
+      frozen: true,
+      tables: ["rides", "stations"],
+    });
+  expect(result[0]).toMatchObject({
+    layout: "mixed",
+    range: false,
+    original: [40, 40],
+    planned: [20, 20, 20, 20],
+    assignments: 80,
+    ordering: null,
+    partitioning: { kind: "unknown", count: 4 },
+  });
+  expect(result[1]).toMatchObject({
+    layout: "sorted-ranges",
+    range: true,
+    original: [23, 18, 21, 20],
+    planned: [23, 18, 21, 20],
+    assignments: 82,
+    first: [1, 3, 9, 16],
+    sourceRange: {
+      key: "station_id",
+      cuts: [3, 9, 16],
+      boundary: "equal-goes-right",
+    },
+    ordering: {
+      scope: "partition",
+      keys: [
+        { outputIndex: 0, descending: false, nullsFirst: true },
+        { outputIndex: 1, descending: false, nullsFirst: true },
+      ],
+    },
+    partitioning: {
+      kind: "range",
+      count: 4,
+      keys: [{ outputIndex: 0 }],
+      splitPoints: [[3], [9], [16]],
+      boundary: "equal-goes-right",
+    },
+  });
+});
+
+test("v2 resolves a completed Bike Explain after cancellation without loading WASM again", async ({
+  page,
+}) => {
+  let downloads = 0;
+  page.on("request", (req) => {
+    if (req.url().endsWith("plan_query_engine_bg.wasm")) downloads++;
+  });
+  const { engine } = await openEngine(page);
+  const result = await engine.evaluate(async (controller, next) => {
+    const run = await controller.execute({
+      ...next,
+      id: "bike",
+      action: "explain",
+      dataset: { id: "bike-share", version: "1" },
+      // Executing this expression would fail at runtime.
+      sql: "SELECT id / (id - id) FROM stations",
+      simulationInputs: { version: 2 },
+      settings: { targetPartitions: 4, batchSize: 1024, rangeLayout: true },
+    });
+    const pending = controller.execute(next);
+    controller.cancel(next.id);
+    const cancelled = await pending;
+    const payload = await controller.resolveSimulationInputs!(run);
+    controller.dispose();
+    if (payload.status !== "available") throw new Error(payload.message);
+    return {
+      cancelled: cancelled.status,
+      names: payload.tables.map((table) => table.name),
+      counts: payload.tables[0].partitions.map((p) => p.batches.flat().length),
+    };
+  }, shop("cancel"));
+  expect(result).toEqual({
+    cancelled: "cancelled",
+    names: ["stations"],
+    counts: [2, 6, 7, 9],
+  });
+  expect(downloads).toBe(1);
 });
 
 test("the packaged catalog can drive a range join after a Tiny shop query", async ({

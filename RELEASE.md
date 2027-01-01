@@ -43,7 +43,9 @@ the preview. Only two metadata files should differ:
 
 - `package.json`: `private: false`, same version as the root and lockfile.
 - `manifest.json`: add that `version` and `distribution: "public"`. Retain
-  API v1, DataFusion 56.0.0 and Tiny shop then Bike share, both v1.
+  API v1 and DataFusion 56.0.0. The development catalog lists Tiny shop,
+  Bike share and Medium shop in that order, all v1. The published alpha.4
+  contains only the first two.
 
 The packer runs offline with lifecycle scripts disabled. The verification
 test rebuilds the JS, declarations and notices using the same WASM and

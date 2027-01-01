@@ -85,9 +85,9 @@ assert.deepEqual(
 );
 assert.deepEqual(
   manifest.datasets.map((d) => d.id),
-  ["tiny-shop", "bike-share"],
+  ["tiny-shop", "bike-share", "medium-shop"],
 );
-const [shop, bike] = datasets;
+const [shop, bike, medium] = datasets;
 const wasm = await readFile(asset("plan_query_engine_bg.wasm"));
 const bindings = await import(asset("plan_query_engine.js"));
 const exports = await bindings.default({ module_or_path: wasm });
@@ -102,4 +102,4 @@ assert.deepEqual(
 for (const symbol of ["run_sql", "query_ipc"]) {
   assert.equal(symbol in exports || symbol in bindings, false);
 }
-await checkTeaching({ asset, wasm, bindings, shop, bike });
+await checkTeaching({ asset, wasm, bindings, shop, bike, medium });

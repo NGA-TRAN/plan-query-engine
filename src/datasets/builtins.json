@@ -1,11 +1,18 @@
 {
   "tinyShop": {
     "dataset": { "id": "tiny-shop", "version": "1" },
+    "simulationInputs": 1,
     "tables": ["orders", "users"]
   },
   "bikeShare": {
     "dataset": { "id": "bike-share", "version": "1" },
+    "simulationInputs": 2,
     "tables": ["rides", "stations", "passes", "neighborhoods"],
     "rangeLayout": "bike"
+  },
+  "mediumShop": {
+    "dataset": { "id": "medium-shop", "version": "1" },
+    "simulationInputs": 1,
+    "tables": ["orders", "users"]
   }
 }

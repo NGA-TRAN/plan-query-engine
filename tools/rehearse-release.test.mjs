@@ -39,6 +39,7 @@ const manifest = {
   datasets: [
     { id: "tiny-shop", version: "1" },
     { id: "bike-share", version: "1" },
+    { id: "medium-shop", version: "1" },
   ],
 };
 const filename = `${pkg.name}-${pkg.version}.tgz`;

@@ -3,6 +3,8 @@ import type {
   EngineOptions,
   QueryRequest,
   QueryRun,
+  SimulationManifestV2,
+  SimulationTableV2,
 } from "../core/queryApi.ts";
 import { registerIpcDatasets, type IpcInput } from "../datasets/ipc.ts";
 import { freeze, resolveInputs, unavailable } from "./simulation.ts";
@@ -12,6 +14,10 @@ export type QueryJob = {
   ipc?: IpcInput;
   bindingsUrl: string;
   wasmUrl: string;
+};
+export type ResolveJob = {
+  resolveBike: SimulationManifestV2;
+  port: MessagePort;
 };
 export type QueryReply =
   | { id: string; ready: true }
@@ -23,7 +29,7 @@ export type QueryWorker = {
   onmessage: ((event: MessageEvent<QueryReply>) => void) | null;
   onerror: ((event: ErrorEvent) => void) | null;
   onmessageerror: ((event: MessageEvent) => void) | null;
-  postMessage(job: QueryJob): void;
+  postMessage(job: QueryJob | ResolveJob, transfer?: Transferable[]): void;
   terminate(): void;
 };
 
@@ -124,6 +130,7 @@ export function createQueryEngine({
 
   const registered = registerIpcDatasets(ipcDatasets);
   const bindings = new WeakSet<QueryRun>();
+  const resolutions = new Set<() => void>();
   let worker: QueryWorker | undefined;
   let disposed = false;
   let active:
@@ -152,6 +159,7 @@ export function createQueryEngine({
 
   // Synchronous WASM cannot handle a cancel message while executing.
   function stop(message: string, status: "error" | "cancelled" = "error") {
+    for (const abort of resolutions) abort();
     if (worker) {
       worker.onmessage = worker.onerror = worker.onmessageerror = null;
       worker.terminate();
@@ -162,6 +170,36 @@ export function createQueryEngine({
 
   function queryTimer() {
     return setTimeout(() => stop("Query timed out."), queryTimeoutMs);
+  }
+
+  // A separate reply port keeps fixture responses out of the SQL lifecycle.
+  // If cancellation retired the worker, a temporary worker needs only JS.
+  function loadBike(inputs: SimulationManifestV2) {
+    return new Promise<SimulationTableV2[] | null>((resolve, reject) => {
+      const temporary = !worker || !!active;
+      const instance = temporary ? createWorker() : worker!;
+      const { port1, port2 } = new MessageChannel();
+      function finish(tables?: SimulationTableV2[] | null) {
+        if (!resolutions.delete(abort)) return;
+        clearTimeout(timer);
+        port1.close();
+        if (temporary) instance.terminate();
+        if (tables === undefined)
+          reject(new Error("Source resolution interrupted"));
+        else resolve(tables);
+      }
+      const abort = () => finish();
+      const timer = setTimeout(abort, queryTimeoutMs);
+      resolutions.add(abort);
+      port1.onmessage = ({ data }) => finish(data);
+      port1.onmessageerror = abort;
+      if (temporary) instance.onerror = abort;
+      try {
+        instance.postMessage({ resolveBike: inputs, port: port2 }, [port2]);
+      } catch {
+        abort();
+      }
+    });
   }
 
   function start() {
@@ -271,24 +309,28 @@ export function createQueryEngine({
       });
     },
     async resolveSimulationInputs(run) {
+      const version = run.request.simulationInputs?.version;
       if (disposed)
         return unavailable(
           "ENGINE_DISPOSED",
           "The issuing query engine has been disposed.",
+          version,
         );
       if (!run.simulationInputs)
         return unavailable(
           "METADATA_UNAVAILABLE",
           "Request simulation inputs when submitting Explain or Analyze.",
+          version,
         );
       if (!bindings.has(run))
         return unavailable(
           "STALE_BINDING",
           "Pass the original completed run to the engine that issued it.",
+          version,
         );
       if (run.simulationInputs.status === "unavailable")
         return run.simulationInputs;
-      return resolveInputs(run);
+      return resolveInputs(run, loadBike);
     },
     cancel(id) {
       if (active?.request.id === id) stop("Query cancelled.", "cancelled");

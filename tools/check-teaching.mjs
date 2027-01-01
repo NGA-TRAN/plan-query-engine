@@ -7,6 +7,7 @@ import {
   describeBikeRanges,
 } from "../src/datasets/bikeShare.ts";
 import { TINY_SHOP_TABLES } from "../src/datasets/tinyShop.ts";
+import { mediumShopTables } from "../src/datasets/mediumShop.ts";
 import { checkPlan, optimizer } from "./check-bike-range.mjs";
 
 // Independent array operations, not DataFusion SQL or a second invocation
@@ -92,7 +93,14 @@ function compareNative(tables, runs) {
   );
 }
 
-export async function checkTeaching({ asset, wasm, bindings, shop, bike }) {
+export async function checkTeaching({
+  asset,
+  wasm,
+  bindings,
+  shop,
+  bike,
+  medium,
+}) {
   // Run the actual bundled worker handler in Node with local bytes in place
   // of the browser's WASM URL. No server, data file, or external fetch.
   const replies = [];
@@ -129,19 +137,25 @@ export async function checkTeaching({ asset, wasm, bindings, shop, bike }) {
   }
 
   if (process.env.VERIFY_TEACHING_NATIVE === "true") {
-    const shopRuns = [];
-    for (const { sql } of shop.presets) {
-      for (const targetPartitions of [1, 2, 4]) {
-        shopRuns.push(
-          await run({
-            dataset: shop.dataset,
-            sql,
-            settings: { targetPartitions, batchSize: 3 },
-          }),
-        );
+    for (const [catalog, source, batchSize, previewRows] of [
+      [shop, TINY_SHOP_TABLES, 3, 50],
+      [medium, mediumShopTables(), 16, 600],
+    ]) {
+      const shopRuns = [];
+      for (const { sql } of catalog.presets) {
+        for (const targetPartitions of [1, 2, 4]) {
+          shopRuns.push(
+            await run({
+              dataset: catalog.dataset,
+              sql,
+              settings: { targetPartitions, batchSize },
+              previewRows,
+            }),
+          );
+        }
       }
+      compareNative(source, shopRuns);
     }
-    compareNative(TINY_SHOP_TABLES, shopRuns);
   }
 
   const tables = bikeShareTables();
