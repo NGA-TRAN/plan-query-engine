@@ -67,9 +67,12 @@ try {
 ```
 
 `listDatasets()` does not load WASM. Pick a sample from `presets` or write a
-single read-only statement. **Tiny shop** has orders and users. **Bike share**
-has 81,920 rides, 24 stations, three passes and four neighborhoods. The local
-experimental build adds **Medium shop**. All fixtures are synthetic and versioned.
+single read-only statement. All fixtures are synthetic and versioned.
+
+- **Tiny shop** — follow eight orders and four customers through individual operators.
+- **Medium shop** — explore parallel execution with 600 orders across four uneven partitions.
+- **Bike share** — compare mixed and sorted layouts for 81,920 rides, 24 stations,
+  three passes and four neighborhoods.
 
 The worker generates Bike share rows on first use and caches each requested
 layout separately. There is no ride data download. The dataset reference
@@ -88,14 +91,13 @@ Each engine handles one request at a time. Use unique request IDs. Call
 finished. A timeout or cancellation discards the worker. The next request
 on a non-disposed engine creates a fresh worker.
 
-### Experimental simulation inputs (local build only)
+### Experimental simulation inputs
 
-Build with `npm run build:wasm` then `npm run pack:query -- --experimental`.
-Use the private `.simulation.7.tgz` in `dist/`, not the published alpha. Serve
-all four runtime files from the same build. The archive includes `index.d.ts`
-and `queryApi.d.ts`. The public engine API stays at version 1.
+Starting in `0.1.0-alpha.5`, simulation inputs are opt-in. The public engine
+API stays at version 1. Serve all four runtime files from the same build.
+The package includes `index.d.ts` and `queryApi.d.ts`.
 
-Since `.simulation.6`, `listDatasets()` includes optional `learning` guidance
+`listDatasets()` includes optional `learning` guidance
 on each built-in manifest. Use `focus` and `description` in the picker and
 `objectives` for the lesson. Sort by `learning.order` ascending for Tiny shop
 → Medium shop → Bike share. The catalog itself keeps its existing order.
@@ -133,7 +135,7 @@ if (run.status === "ok" && engine.resolveSimulationInputs) {
 }
 ```
 
-Since `.simulation.7`, v2 supports Run, Explain and Analyze. For Run, the
+V2 supports Run, Explain and Analyze. For Run, the
 engine binds the exact physical plan it passes to execution. It does not
 replan or execute the SQL again. `previewRows` and the preview byte cap
 limit the displayed rows only, not the original input batches or total count.
@@ -160,7 +162,7 @@ in array order, not by name. For `Partial` and `PartialReduce` aggregates,
 `[[1], [2], [3, 4]]`; the average state is a UInt64 count followed by a
 Float64 sum. No intermediate rows or timings are included.
 
-Since `.simulation.5`, each v2 `AggregateExec` has `aggregateArguments`:
+Each v2 `AggregateExec` has `aggregateArguments`:
 one array per physical aggregate, then one binding per accumulator input
 in DataFusion order (including any appended ordering expressions).
 `column.inputIndex` is zero-based in the **immediate child's** `outputSchema`

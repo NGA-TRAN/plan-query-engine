@@ -4,6 +4,23 @@ Source visibility, npm distribution and adoption by a host are separate
 decisions. This repository has no publishing workflow. Keep the root npm
 manifest private and Cargo publishing disabled.
 
+## 0.1.0-alpha.5 — simulation handoff
+
+Keep API v1 and DataFusion 56.0.0. Tiny shop, Bike share and Medium shop
+are v1 datasets in catalog order. The optional `learning.order` puts Medium
+shop before Bike share in teaching views.
+
+- [ ] Stage the candidate by SHA-256 in a local host. Check that existing
+  requests without `simulationInputs` still show their original output.
+- [ ] Request v2 for Run, Explain and Analyze. Check the original result,
+  logical/physical plans and metrics separately from unannotated playback.
+  Resolve only on demand using the original completion object.
+- [ ] Check Tiny shop projections, Medium shop `customer-orders` (48 customers,
+  four with no orders), and both Bike share layouts. Preserve explicit
+  unavailable states for unsupported sources and unsupported simulator plans.
+- [ ] Review the candidate and host results before merge. Publication and
+  host adoption require separate approvals; do not publish simulation builds.
+
 ## Bike share fixture handoff
 
 The dataset reference is still `bike-share` v1, but the 81,920-ride
@@ -43,9 +60,9 @@ the preview. Only two metadata files should differ:
 
 - `package.json`: `private: false`, same version as the root and lockfile.
 - `manifest.json`: add that `version` and `distribution: "public"`. Retain
-  API v1 and DataFusion 56.0.0. The development catalog lists Tiny shop,
-  Bike share and Medium shop in that order, all v1. The published alpha.4
-  contains only the first two.
+  API v1 and DataFusion 56.0.0. The alpha.5 catalog lists Tiny shop,
+  Bike share and Medium shop in that order, all v1. Alpha.4 contains
+  only the first two.
 
 The packer runs offline with lifecycle scripts disabled. The verification
 test rebuilds the JS, declarations and notices using the same WASM and
