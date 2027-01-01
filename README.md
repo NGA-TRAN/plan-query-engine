@@ -91,9 +91,13 @@ on a non-disposed engine creates a fresh worker.
 ### Experimental Tiny shop simulation inputs (local build only)
 
 Build with `npm run build:wasm` then `npm run pack:query -- --experimental`.
-Use the private `.simulation.1.tgz` in `dist/`, not the published alpha. Serve
+Use the private `.simulation.2.tgz` in `dist/`, not the published alpha. Serve
 all four runtime files from the same build. The archive includes `index.d.ts`
 and `queryApi.d.ts`. The public engine API stays at version 1.
+
+The Tiny shop presets `scan`, `scan-filter` and `scan-filter-project` use the
+same two order columns. Filtering keeps five of eight rows; aliasing `id` to
+`order_id` adds a physical projection without changing those five rows.
 
 ```ts
 // On submission; keep this exact completed object, not a copy or just its ID.

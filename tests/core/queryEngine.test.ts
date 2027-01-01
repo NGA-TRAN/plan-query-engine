@@ -93,6 +93,36 @@ test("Explain plans without evaluating rows; Analyze propagates execution errors
   }
 });
 
+test("Tiny shop starter presets add one physical operator at a time", () => {
+  const scan = ["DataSourceExec"];
+  const filter = ["FilterExec", "  DataSourceExec"];
+  const project = ["ProjectionExec", "  FilterExec", "    DataSourceExec"];
+  for (const [id, expected] of [
+    ["scan", scan],
+    ["scan-filter", filter],
+    ["scan-filter-project", project],
+  ] as const) {
+    const preset = shop.presets.find((p) => p.id === id);
+    assert.ok(preset, id);
+    for (const [targetPartitions, batchSize] of [
+      [1, 4],
+      [2, 2],
+      [4, 1024],
+    ]) {
+      for (const action of ["explain", "analyze"] as const) {
+        const run = ok({
+          sql: preset.sql,
+          action,
+          settings: { targetPartitions, batchSize },
+          simulationInputs: { version: 1 },
+        });
+        assert.deepEqual(topology(run.physicalPlan!), expected);
+        assert.equal(run.simulationInputs?.status, "available");
+      }
+    }
+  }
+});
+
 test("Tiny shop presets preserve topology and metrics at 1, 2 and 4 partitions", () => {
   for (const { id, sql } of shop.presets) {
     for (const targetPartitions of [1, 2, 4]) {
@@ -108,10 +138,10 @@ test("Tiny shop presets preserve topology and metrics at 1, 2 and 4 partitions",
         topology(analyzed.measuredPlan!),
         topology(run.physicalPlan!),
       );
-      // VALUES is a bare memory source with no output_rows counter.
-      if (id === "values") {
+      // Bare memory scans have no output_rows counter.
+      if (id === "values" || id === "scan") {
         assert.match(analyzed.measuredPlan!, /DataSourceExec: .*metrics=\[\]/);
-        assert.equal(run.result!.totalRows, 2);
+        assert.equal(run.result!.totalRows, id === "values" ? 2 : 8);
       } else {
         assert.match(analyzed.measuredPlan!, /metrics=\[.*output_rows=/);
       }

@@ -93,4 +93,19 @@ export const TINY_SHOP_PRESETS: ShopPreset[] = [
       "WHERE o.amount >= 40",
     ].join("\n"),
   },
+  {
+    id: "scan",
+    label: "Scan",
+    sql: "SELECT id, amount FROM orders",
+  },
+  {
+    id: "scan-filter",
+    label: "Scan → Filter",
+    sql: "SELECT id, amount FROM orders WHERE amount >= 30",
+  },
+  {
+    id: "scan-filter-project",
+    label: "Scan → Filter → Project",
+    sql: "SELECT id AS order_id, amount FROM orders WHERE amount >= 30",
+  },
 ];
