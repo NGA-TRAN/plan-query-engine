@@ -91,6 +91,23 @@ pub fn optimizer_settings() -> String {
     Value::Array(catalog).to_string()
 }
 
+// Read back the validated session, including side effects of umbrella settings.
+pub(super) fn effective(config: &SessionConfig) -> Value {
+    config
+        .options()
+        .entries()
+        .into_iter()
+        .filter_map(|entry| {
+            let name = entry.key.strip_prefix(PREFIX)?;
+            SETTINGS.get(name)?;
+            Some((
+                name.to_owned(),
+                serde_json::from_str::<Value>(&entry.value?).ok()?,
+            ))
+        })
+        .collect()
+}
+
 pub(super) fn apply(config: &mut SessionConfig, overrides: &Value) -> Result<()> {
     let Some(overrides) = overrides.as_object() else {
         return plan_err!("settings.optimizer must be an object of optimizer settings");

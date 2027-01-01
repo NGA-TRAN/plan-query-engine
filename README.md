@@ -88,6 +88,58 @@ Each engine handles one request at a time. Use unique request IDs. Call
 finished. A timeout or cancellation discards the worker. The next request
 on a non-disposed engine creates a fresh worker.
 
+### Experimental Tiny shop simulation inputs (local build only)
+
+Build with `npm run build:wasm` then `npm run pack:query -- --experimental`.
+Use the private `.simulation.1.tgz` in `dist/`, not the published alpha. Serve
+all four runtime files from the same build. The archive includes `index.d.ts`
+and `queryApi.d.ts`. The public engine API stays at version 1.
+
+```ts
+// On submission; keep this exact completed object, not a copy or just its ID.
+const run = await engine.execute({
+  ...request, // Tiny shop, action "explain" or "analyze"
+  simulationInputs: { version: 1 },
+});
+
+// On Simulate, after checking the simulator supports the plan's operators:
+if (run.status === "ok" && engine.resolveSimulationInputs) {
+  const payload = await engine.resolveSimulationInputs(run);
+  if (payload.status === "available") openSimulator(payload);
+  else showUnavailable(payload.reason, payload.message);
+}
+```
+
+`run.simulationInputs` reports availability before resolution. Both actions
+provide an unannotated `physicalPlan`; Analyze also keeps `measuredPlan`.
+`planFingerprint` is lowercase SHA-256 of the exact UTF-8 plan text. Different
+projections can print identically: never key a binding by this digest alone.
+`bindingId` identifies one completion. The package version, packaged WASM
+digest, dataset version, layout and serialized fixture digest pin the inputs.
+`request` contains submitted settings; `effectiveSettings` includes all
+supported optimizer defaults after overrides.
+
+The resolved `ResolvedSimulationInputsV1` includes that manifest, the request,
+plan, DataFusion version and original typed `tables`, once per referenced
+table. For each scan occurrence, follow `path` from the root (`[]`) in physical
+child order. Within each planned partition, look up each assignment at
+`table.partitions[sourcePartition].batches[sourceBatch]`. Map row cells by
+`outputSchema[].sourceIndex` in output order (including an empty projection).
+Apply `fetch` per partition, then split each remaining batch independently at
+`effectiveSettings.batchSize`. For example, `[3, 3]` at size 2 returns
+`[2, 1, 2, 1]`, not `[2, 2, 2]`. These are stream semantics, not a recorded
+execution schedule. `ordering: null` means no ordering guarantee; partitioning
+`unknown` still has a known count. Missing bindings are explicitly unavailable.
+
+Resolution checks the bundled Tiny shop fixture without SQL or another worker
+request. Bindings survive edits and later queries until engine disposal.
+Pass the frozen resolved value directly to the embedded simulator; it needs no
+engine and remains usable after disposal. Structured cloning preserves data,
+not JavaScript freeze flags. Keep payloads and bindings out of URLs. V1 is
+limited to Tiny shop (`Int32`, `Utf8`, native cells and SQL nulls); no IPC,
+Bike share, or wide numeric conversion. Future Int64 support should use
+`bigint` end to end with structured clone, never a rounded JSON number.
+
 ### Startup and query timeouts
 
 Starting in `0.1.0-alpha.4`, a new worker has **180 seconds** to load the

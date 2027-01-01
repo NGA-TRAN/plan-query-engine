@@ -18,13 +18,25 @@ import { describeBikeRanges } from "../src/datasets/bikeShare.ts";
 import { listDatasets } from "../src/datasets/catalog.ts";
 import { generateNotices } from "./query-notices/generate.mjs";
 
-const { name, version, description, license, repository } = JSON.parse(
-  await readFile("package.json", "utf8"),
-);
+const {
+  name,
+  version: baseVersion,
+  description,
+  license,
+  repository,
+} = JSON.parse(await readFile("package.json", "utf8"));
 const run = (cmd, args) => execFileSync(cmd, args, { stdio: "inherit" });
 
+function packageVersion(mode) {
+  return mode === "experimental" ? `${baseVersion}.simulation.1` : baseVersion;
+}
+
 export async function buildBundle(tmp, mode = "private") {
-  assert(mode === "private" || mode === "candidate");
+  assert(["private", "candidate", "experimental"].includes(mode));
+  const version = packageVersion(mode);
+  const wasmFingerprint = createHash("sha256")
+    .update(await readFile("public/datafusion/plan_query_engine_bg.wasm"))
+    .digest("hex");
   const candidate = mode === "candidate";
   const out = join(tmp, "bundle");
   const types = join(tmp, "types");
@@ -32,7 +44,13 @@ export async function buildBundle(tmp, mode = "private") {
     configFile: false,
     publicDir: false,
     base: "./",
-    define: { __BIKE_RANGE_TABLES__: JSON.stringify(describeBikeRanges()) },
+    define: {
+      __BIKE_RANGE_TABLES__: JSON.stringify(describeBikeRanges()),
+      __QUERY_BUILD__: JSON.stringify({
+        packageVersion: version,
+        wasmFingerprint,
+      }),
+    },
     worker: {
       format: "es",
       rollupOptions: { output: { entryFileNames: "worker.js" } },
@@ -118,12 +136,22 @@ export async function buildBundle(tmp, mode = "private") {
 if (import.meta.main) {
   const args = process.argv.slice(2);
   const candidate = args.length === 1 && args[0] === "--candidate";
-  assert(candidate || !args.length, "Usage: pack-query.mjs [--candidate]");
+  const experimental = args.length === 1 && args[0] === "--experimental";
+  assert(
+    candidate || experimental || !args.length,
+    "Usage: pack-query.mjs [--candidate|--experimental]",
+  );
+  const mode = candidate
+    ? "candidate"
+    : experimental
+      ? "experimental"
+      : "private";
+  const version = packageVersion(mode);
   const dest = candidate ? "dist/candidate" : "dist";
   await mkdir(dest, { recursive: true });
   const tmp = await mkdtemp("dist/stage-");
   try {
-    const out = await buildBundle(tmp, candidate ? "candidate" : "private");
+    const out = await buildBundle(tmp, mode);
     const [pack] = JSON.parse(
       execFileSync(
         "npm",

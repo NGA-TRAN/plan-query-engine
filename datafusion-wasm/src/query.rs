@@ -1,4 +1,4 @@
-use super::memory_table;
+use super::{memory_table, simulation::Capture};
 use datafusion::{
     DATAFUSION_VERSION,
     arrow::{
@@ -8,6 +8,7 @@ use datafusion::{
     },
     common::{DataFusionError, Result, plan_err},
     execution::{
+        SessionStateBuilder,
         context::SQLOptions,
         disk_manager::{DiskManagerBuilder, DiskManagerMode},
         runtime_env::RuntimeEnvBuilder,
@@ -85,6 +86,7 @@ fn register_inline(
     dataset: &Value,
     tables: &Value,
     range: bool,
+    capture: Option<&Capture>,
 ) -> Result<()> {
     let Some(spec) = BUILTINS.as_object().unwrap().values().find(|spec| {
         spec["dataset"]["id"] == dataset["id"] && spec["dataset"]["version"] == dataset["version"]
@@ -115,7 +117,11 @@ fn register_inline(
                 Arc::new(super::bike_range::BikeRange::new(table, name == "rides")?),
             )?;
         } else {
-            ctx.register_table(name, Arc::new(table))?;
+            let table = Arc::new(table);
+            if let Some(capture) = capture {
+                capture.register(name, table.clone());
+            }
+            ctx.register_table(name, table)?;
         }
     }
     Ok(())
@@ -151,10 +157,30 @@ async fn execute(request: &Value, input: Input<'_>) -> Result<Value> {
             DiskManagerBuilder::default().with_mode(DiskManagerMode::Disabled),
         )
         .build_arc()?;
-    let ctx = SessionContext::new_with_config_rt(config, runtime);
     let dataset = &request["dataset"];
+    let requested = request.get("simulationInputs").is_some();
+    let capture = (requested
+        && request["simulationInputs"]["version"] == 1
+        && matches!(request["action"].as_str(), Some("explain" | "analyze"))
+        && dataset == &BUILTINS["tinyShop"]["dataset"]
+        && matches!(input, Input::Inline(_)))
+    .then(|| Arc::new(Capture::default()));
+    let ctx = if let Some(observer) = &capture {
+        SessionContext::new_with_state(
+            SessionStateBuilder::new()
+                .with_config(config)
+                .with_runtime_env(runtime)
+                .with_default_features()
+                .with_physical_optimizer_rule(observer.clone())
+                .build(),
+        )
+    } else {
+        SessionContext::new_with_config_rt(config, runtime)
+    };
     match input {
-        Input::Inline(tables) => register_inline(&ctx, dataset, &tables, range)?,
+        Input::Inline(tables) => {
+            register_inline(&ctx, dataset, &tables, range, capture.as_deref())?
+        }
         Input::Arrow(descriptor, bytes) => {
             if range {
                 return plan_err!("Arrow files do not declare a range layout");
@@ -187,12 +213,22 @@ async fn execute(request: &Value, input: Input<'_>) -> Result<Value> {
     ) {
         return plan_err!("Remove EXPLAIN or EXPLAIN ANALYZE and select the corresponding action");
     }
-    match request["action"].as_str() {
+    let mut payload = match request["action"].as_str() {
         Some("run") => run(frame, &ctx, preview_rows).await,
         Some("explain") => explain(frame, false).await,
         Some("analyze") => explain(frame, true).await,
         _ => plan_err!("Expected run, explain or analyze"),
+    }?;
+    if requested {
+        payload["simulationInputs"] = match capture {
+            Some(observer) => observer.finish(&mut payload, ctx.state().config()),
+            None => super::simulation::unavailable(
+                "UNSUPPORTED_REQUEST",
+                "Simulation inputs v1 require Tiny shop Explain or Analyze.",
+            ),
+        };
     }
+    Ok(payload)
 }
 
 // Keep even a single oversized Arrow value from allocating an unbounded
@@ -215,7 +251,7 @@ impl fmt::Write for Cell {
     }
 }
 
-fn schema_fields(schema: &Schema) -> Value {
+pub(super) fn schema_fields(schema: &Schema) -> Value {
     schema
         .fields()
         .iter()
@@ -332,6 +368,61 @@ async fn explain(frame: DataFrame, analyze: bool) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scan_returns_slices_not_repacked_or_reassigned_batches() -> Result<()> {
+        use datafusion::arrow::array::Int32Array;
+        use datafusion_datasource::source::DataSourceExec;
+
+        tokio::runtime::Builder::new_current_thread()
+            .build()?
+            .block_on(async {
+                let config = SessionConfig::new()
+                    .with_target_partitions(2)
+                    .with_batch_size(2);
+                let ctx = SessionContext::new_with_config(config);
+                let orders = memory_table(
+                    "orders",
+                    &json!({
+                        "columns":[{"name":"id","type":"int32","nullable":false}],
+                        "batches":[
+                            [{"id":101},{"id":102},{"id":103}],
+                            [{"id":104},{"id":105},{"id":106}],
+                            [{"id":107},{"id":108}]
+                        ]
+                    }),
+                )?;
+                ctx.register_table("orders", Arc::new(orders))?;
+                let scan = ctx
+                    .sql("SELECT id FROM orders")
+                    .await?
+                    .create_physical_plan()
+                    .await?;
+                assert!(scan.downcast_ref::<DataSourceExec>().is_some());
+                let mut returns = vec![];
+                for p in 0..scan.properties().output_partitioning().partition_count() {
+                    let mut batches = vec![];
+                    let mut stream = scan.execute(p, ctx.task_ctx())?;
+                    while let Some(batch) = stream.try_next().await? {
+                        let ids = batch
+                            .column(0)
+                            .as_any()
+                            .downcast_ref::<Int32Array>()
+                            .unwrap();
+                        batches.push(ids.values().to_vec());
+                    }
+                    returns.push(batches);
+                }
+                assert_eq!(
+                    returns,
+                    vec![
+                        vec![vec![101, 102], vec![103], vec![104, 105], vec![106]],
+                        vec![vec![107, 108]]
+                    ]
+                );
+                Ok(())
+            })
+    }
 
     #[test]
     fn drains_all_scan_partitions_with_a_bounded_positional_preview() -> Result<()> {

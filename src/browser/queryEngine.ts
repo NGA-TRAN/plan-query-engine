@@ -5,6 +5,7 @@ import type {
   QueryRun,
 } from "../core/queryApi.ts";
 import { registerIpcDatasets, type IpcInput } from "../datasets/ipc.ts";
+import { freeze, resolveInputs, unavailable } from "./simulation.ts";
 
 export type QueryJob = {
   request: QueryRequest;
@@ -63,6 +64,11 @@ function snapshot(input: QueryRequest): QueryRequest {
     action,
     sql,
     previewRows,
+    ...(input.simulationInputs !== undefined && {
+      simulationInputs: Object.freeze({
+        version: input.simulationInputs?.version,
+      }),
+    }),
     dataset: Object.freeze({ id: dataset.id, version: dataset.version }),
     settings: Object.freeze({
       targetPartitions: settings.targetPartitions,
@@ -117,6 +123,7 @@ export function createQueryEngine({
   }
 
   const registered = registerIpcDatasets(ipcDatasets);
+  const bindings = new WeakSet<QueryRun>();
   let worker: QueryWorker | undefined;
   let disposed = false;
   let active:
@@ -131,6 +138,14 @@ export function createQueryEngine({
   function finish(run: QueryRun) {
     if (!active) return;
     clearTimeout(active.timer);
+    if (
+      run.status === "ok" &&
+      run.request.simulationInputs &&
+      run.simulationInputs
+    ) {
+      // Object identity, not a caller-controlled request ID or plan string.
+      bindings.add(freeze(run));
+    }
     active.resolve(run);
     active = undefined;
   }
@@ -254,6 +269,26 @@ export function createQueryEngine({
           );
         }
       });
+    },
+    async resolveSimulationInputs(run) {
+      if (disposed)
+        return unavailable(
+          "ENGINE_DISPOSED",
+          "The issuing query engine has been disposed.",
+        );
+      if (!run.simulationInputs)
+        return unavailable(
+          "METADATA_UNAVAILABLE",
+          "Request simulation inputs when submitting Explain or Analyze.",
+        );
+      if (!bindings.has(run))
+        return unavailable(
+          "STALE_BINDING",
+          "Pass the original completed run to the engine that issued it.",
+        );
+      if (run.simulationInputs.status === "unavailable")
+        return run.simulationInputs;
+      return resolveInputs(run);
     },
     cancel(id) {
       if (active?.request.id === id) stop("Query cancelled.", "cancelled");

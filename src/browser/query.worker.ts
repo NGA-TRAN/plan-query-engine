@@ -1,5 +1,6 @@
 import { queryExecutor } from "../core/queryEngine.ts";
 import type { QueryJob, QueryReply } from "./queryEngine.ts";
+import { completeRun } from "./simulation.ts";
 
 // Dedicated module worker entry only. Never install an SQL handler on Window.
 if (typeof document !== "undefined")
@@ -12,8 +13,8 @@ async function initialize({ bindingsUrl, wasmUrl }: QueryJob) {
   }
   await bindings.default({ module_or_path: wasmUrl });
   const inline = queryExecutor(bindings.query_sql);
-  return ({ request, ipc }: QueryJob): ReturnType<typeof inline> =>
-    ipc
+  return ({ request, ipc }: QueryJob) => {
+    const result: ReturnType<typeof inline> = ipc
       ? JSON.parse(
           bindings.query_arrow(
             JSON.stringify(request),
@@ -22,6 +23,13 @@ async function initialize({ bindingsUrl, wasmUrl }: QueryJob) {
           ),
         )
       : inline(request);
+    return completeRun(
+      result,
+      result.simulationInputs?.status === "available"
+        ? inline.tablesFor(request)
+        : "",
+    );
+  };
 }
 
 let execute: Awaited<ReturnType<typeof initialize>> | undefined;
@@ -33,7 +41,7 @@ self.onmessage = async ({ data }: MessageEvent<QueryJob>) => {
       // Notify the controller before synchronous WASM can block this worker.
       self.postMessage({ id: request.id, ready: true } satisfies QueryReply);
     }
-    const run = execute(data);
+    const run = await execute(data);
     if (run.version !== 1 || run.request.id !== request.id) {
       throw new Error("Unexpected query response.");
     }

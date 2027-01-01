@@ -3,6 +3,7 @@ mod arrow_input;
 mod bike_range;
 mod optimizer;
 mod query;
+mod simulation;
 pub use optimizer::optimizer_settings;
 pub use query::{query_arrow, query_sql};
 

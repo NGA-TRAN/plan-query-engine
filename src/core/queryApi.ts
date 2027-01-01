@@ -49,6 +49,8 @@ export type QueryRequest = {
     rangeLayout?: boolean;
   };
   previewRows: number;
+  /** Experimental: opt in when submitting Tiny shop Explain or Analyze. */
+  simulationInputs?: { version: 1 };
 };
 export type ResultPreview = {
   fields: Field[];
@@ -65,8 +67,87 @@ export type QueryRun = {
   logicalPlan?: string;
   physicalPlan?: string;
   measuredPlan?: string;
+  simulationInputs?: SimulationInputsV1;
   diagnostics: string[];
 };
+
+export type SimulationUnavailableV1 = {
+  version: 1;
+  status: "unavailable";
+  reason:
+    | "UNSUPPORTED_REQUEST"
+    | "UNSUPPORTED_SOURCE"
+    | "AMBIGUOUS_PLAN"
+    | "NO_PHYSICAL_SCAN"
+    | "METADATA_UNAVAILABLE"
+    | "STALE_BINDING"
+    | "ENGINE_DISPOSED";
+  message: string;
+  path?: number[];
+};
+
+export type SimulationScanV1 = {
+  /** Zero-based physical children from the unannotated root ([]). */
+  path: number[];
+  operator: "DataSourceExec";
+  table: string;
+  outputSchema: (Field & { sourceIndex: number })[];
+  partitioning:
+    | { kind: "unknown" | "roundRobin"; count: number }
+    | { kind: "hash"; count: number; expressions: string[] };
+  /** Per-partition Arrow sort keys. Null means no declared guarantee. */
+  ordering:
+    { expression: string; descending: boolean; nullsFirst: boolean }[] | null;
+  /** Per-partition pushed-down row limit, before runtime batch splitting. */
+  fetch: number | null;
+  /** Planned groups of whole original batches, not runtime stream returns. */
+  partitions: {
+    index: number;
+    batches: {
+      sourcePartition: number;
+      sourceBatch: number;
+      rowCount: number;
+    }[];
+  }[];
+};
+
+export type SimulationManifestV1 = {
+  version: 1;
+  status: "available";
+  bindingId: string;
+  packageVersion: string;
+  wasmFingerprint: string;
+  dataset: DatasetRef & { layout: "default"; fingerprint: string };
+  /** SHA-256 of the exact UTF-8 physicalPlan, including trailing newline. */
+  planFingerprint: string;
+  effectiveSettings: {
+    targetPartitions: number;
+    batchSize: number;
+    optimizer: Record<string, boolean | number>;
+    rangeLayout: false;
+  };
+  scans: SimulationScanV1[];
+};
+
+export type SimulationInputsV1 = SimulationManifestV1 | SimulationUnavailableV1;
+export type SimulationTableV1 = {
+  name: string;
+  fields: Field[];
+  /** Original, unprojected batches → rows → cells in fields order. */
+  partitions: { batches: (number | string | boolean | null)[][][] }[];
+};
+type Immutable<T> = { readonly [K in keyof T]: Immutable<T[K]> };
+/** Independent of the engine after resolution. Safe to structuredClone. */
+export type ResolvedSimulationInputsV1 =
+  | SimulationUnavailableV1
+  | Immutable<
+      SimulationManifestV1 & {
+        request: QueryRequest;
+        engineVersion: string;
+        physicalPlan: string;
+        tables: SimulationTableV1[];
+      }
+    >;
 
 type ColumnRef = { table: string; column: string };
 export type DatasetManifest = {
@@ -98,6 +179,8 @@ export type TableManifest = {
 
 export type Engine = {
   execute(request: QueryRequest): Promise<QueryRun>;
+  /** Pass the original completed run to the engine that issued it. */
+  resolveSimulationInputs?(run: QueryRun): Promise<ResolvedSimulationInputsV1>;
   cancel(id: string): void;
   dispose(): void;
 };

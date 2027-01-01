@@ -1,5 +1,20 @@
 import { registry } from "../datasets/catalog.ts";
-import type { QueryRequest, QueryRun } from "./queryApi.ts";
+import type {
+  QueryRequest,
+  QueryRun,
+  SimulationManifestV1,
+  SimulationUnavailableV1,
+} from "./queryApi.ts";
+
+// Only the worker can add package identity and Web Crypto fingerprints.
+export type BindingRun = Omit<QueryRun, "simulationInputs"> & {
+  simulationInputs?:
+    | SimulationUnavailableV1
+    | Pick<
+        SimulationManifestV1,
+        "version" | "status" | "scans" | "effectiveSettings"
+      >;
+};
 
 /** Synchronous worker-side adapter, not a main-thread or cancellation API.
  * The binding validates the requested dataset and returns its own snapshot. */
@@ -12,7 +27,7 @@ export function queryExecutor(
     load,
     cache: new Map<boolean, string>(),
   }));
-  return (request: QueryRequest): QueryRun => {
+  function tablesFor(request: QueryRequest) {
     const { dataset } = request;
     const source = sources.find(
       (s) =>
@@ -25,6 +40,10 @@ export function queryExecutor(
       source.cache.set(range, tables);
     }
     // Unknown refs get no data; the binding returns a normal diagnostic.
-    return JSON.parse(querySql(JSON.stringify(request), tables ?? "{}"));
-  };
+    return tables ?? "{}";
+  }
+  function execute(request: QueryRequest): BindingRun {
+    return JSON.parse(querySql(JSON.stringify(request), tablesFor(request)));
+  }
+  return Object.assign(execute, { tablesFor });
 }
