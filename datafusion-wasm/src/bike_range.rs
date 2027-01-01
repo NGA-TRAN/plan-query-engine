@@ -17,7 +17,7 @@ const CUTS: [i32; 3] = [3, 9, 16];
 
 #[derive(Debug)]
 pub(super) struct BikeRange {
-    table: MemTable,
+    pub(super) table: Arc<MemTable>,
     key: &'static str,
 }
 
@@ -63,7 +63,7 @@ impl BikeRange {
             sort.push(logical_col("start_hour").sort(true, true));
         }
         Ok(Self {
-            table: table.with_sort_order(vec![sort]),
+            table: Arc::new(table.with_sort_order(vec![sort])),
             key,
         })
     }

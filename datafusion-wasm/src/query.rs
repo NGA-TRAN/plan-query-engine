@@ -1,4 +1,4 @@
-use super::memory_table;
+use super::{memory_table, simulation::Capture};
 use datafusion::{
     DATAFUSION_VERSION,
     arrow::{
@@ -8,6 +8,7 @@ use datafusion::{
     },
     common::{DataFusionError, Result, plan_err},
     execution::{
+        SessionStateBuilder,
         context::SQLOptions,
         disk_manager::{DiskManagerBuilder, DiskManagerMode},
         runtime_env::RuntimeEnvBuilder,
@@ -85,6 +86,7 @@ fn register_inline(
     dataset: &Value,
     tables: &Value,
     range: bool,
+    capture: Option<&Capture>,
 ) -> Result<()> {
     let Some(spec) = BUILTINS.as_object().unwrap().values().find(|spec| {
         spec["dataset"]["id"] == dataset["id"] && spec["dataset"]["version"] == dataset["version"]
@@ -110,12 +112,17 @@ fn register_inline(
         let name = name.as_str().unwrap();
         let table = memory_table(name, &tables[name])?;
         if range && matches!(name, "rides" | "stations") {
-            ctx.register_table(
-                name,
-                Arc::new(super::bike_range::BikeRange::new(table, name == "rides")?),
-            )?;
+            let provider = super::bike_range::BikeRange::new(table, name == "rides")?;
+            if let Some(capture) = capture {
+                capture.register(name, provider.table.clone());
+            }
+            ctx.register_table(name, Arc::new(provider))?;
         } else {
-            ctx.register_table(name, Arc::new(table))?;
+            let table = Arc::new(table);
+            if let Some(capture) = capture {
+                capture.register(name, table.clone());
+            }
+            ctx.register_table(name, table)?;
         }
     }
     Ok(())
@@ -151,10 +158,40 @@ async fn execute(request: &Value, input: Input<'_>) -> Result<Value> {
             DiskManagerBuilder::default().with_mode(DiskManagerMode::Disabled),
         )
         .build_arc()?;
-    let ctx = SessionContext::new_with_config_rt(config, runtime);
     let dataset = &request["dataset"];
+    let action = request["action"].as_str();
+    let requested = request.get("simulationInputs").is_some();
+    let version = request["simulationInputs"]["version"].as_u64().unwrap_or(0);
+    let capture = (requested
+        && matches!(
+            (version, action),
+            (1 | 2, Some("explain" | "analyze")) | (2, Some("run"))
+        )
+        && BUILTINS.as_object().unwrap().values().any(|spec| {
+            &spec["dataset"] == dataset
+                && spec["simulationInputs"]
+                    .as_u64()
+                    .is_some_and(|min| version >= min)
+        })
+        && matches!(input, Input::Inline(_)))
+    .then(|| Arc::new(Capture::new(version == 2)));
+    // Run owns the executable plan directly; only Explain/Analyze need the optimizer hook.
+    let ctx = if let Some(observer) = capture.as_ref().filter(|_| action != Some("run")) {
+        SessionContext::new_with_state(
+            SessionStateBuilder::new()
+                .with_config(config)
+                .with_runtime_env(runtime)
+                .with_default_features()
+                .with_physical_optimizer_rule(observer.clone())
+                .build(),
+        )
+    } else {
+        SessionContext::new_with_config_rt(config, runtime)
+    };
     match input {
-        Input::Inline(tables) => register_inline(&ctx, dataset, &tables, range)?,
+        Input::Inline(tables) => {
+            register_inline(&ctx, dataset, &tables, range, capture.as_deref())?
+        }
         Input::Arrow(descriptor, bytes) => {
             if range {
                 return plan_err!("Arrow files do not declare a range layout");
@@ -187,12 +224,25 @@ async fn execute(request: &Value, input: Input<'_>) -> Result<Value> {
     ) {
         return plan_err!("Remove EXPLAIN or EXPLAIN ANALYZE and select the corresponding action");
     }
-    match request["action"].as_str() {
-        Some("run") => run(frame, &ctx, preview_rows).await,
+    let mut payload = match action {
+        Some("run") => run(frame, &ctx, preview_rows, capture.as_deref()).await,
         Some("explain") => explain(frame, false).await,
         Some("analyze") => explain(frame, true).await,
         _ => plan_err!("Expected run, explain or analyze"),
+    }?;
+    if requested {
+        payload["simulationInputs"] = match capture {
+            Some(observer) => observer.finish(&mut payload, ctx.state().config(), range),
+            None => super::simulation::unavailable(
+                "UNSUPPORTED_REQUEST",
+                "This simulation version, dataset or action is unsupported. Use v2 for Run, Explain or Analyze on a supported built-in dataset.",
+            ),
+        };
+        if version == 2 {
+            payload["simulationInputs"]["version"] = json!(2);
+        }
     }
+    Ok(payload)
 }
 
 // Keep even a single oversized Arrow value from allocating an unbounded
@@ -215,7 +265,7 @@ impl fmt::Write for Cell {
     }
 }
 
-fn schema_fields(schema: &Schema) -> Value {
+pub(super) fn schema_fields(schema: &Schema) -> Value {
     schema
         .fields()
         .iter()
@@ -229,10 +279,19 @@ fn schema_fields(schema: &Schema) -> Value {
         .collect()
 }
 
-async fn run(frame: DataFrame, ctx: &SessionContext, limit: usize) -> Result<Value> {
+async fn run(
+    frame: DataFrame,
+    ctx: &SessionContext,
+    limit: usize,
+    capture: Option<&Capture>,
+) -> Result<Value> {
     let plan = frame.create_physical_plan().await?;
     let physical = displayable(plan.as_ref()).indent(false).to_string();
     let fields = schema_fields(&plan.schema());
+    if let Some(capture) = capture {
+        // Bind the exact tree passed to execute_stream before it consumes the plan.
+        capture.observe(plan.as_ref(), physical.clone());
+    }
 
     // execute_stream drains all root partitions. Never rewrite the query
     // with LIMIT, nor retain batches after the preview is full.
@@ -334,6 +393,61 @@ mod tests {
     use super::*;
 
     #[test]
+    fn scan_returns_slices_not_repacked_or_reassigned_batches() -> Result<()> {
+        use datafusion::arrow::array::Int32Array;
+        use datafusion_datasource::source::DataSourceExec;
+
+        tokio::runtime::Builder::new_current_thread()
+            .build()?
+            .block_on(async {
+                let config = SessionConfig::new()
+                    .with_target_partitions(2)
+                    .with_batch_size(2);
+                let ctx = SessionContext::new_with_config(config);
+                let orders = memory_table(
+                    "orders",
+                    &json!({
+                        "columns":[{"name":"id","type":"int32","nullable":false}],
+                        "batches":[
+                            [{"id":101},{"id":102},{"id":103}],
+                            [{"id":104},{"id":105},{"id":106}],
+                            [{"id":107},{"id":108}]
+                        ]
+                    }),
+                )?;
+                ctx.register_table("orders", Arc::new(orders))?;
+                let scan = ctx
+                    .sql("SELECT id FROM orders")
+                    .await?
+                    .create_physical_plan()
+                    .await?;
+                assert!(scan.downcast_ref::<DataSourceExec>().is_some());
+                let mut returns = vec![];
+                for p in 0..scan.properties().output_partitioning().partition_count() {
+                    let mut batches = vec![];
+                    let mut stream = scan.execute(p, ctx.task_ctx())?;
+                    while let Some(batch) = stream.try_next().await? {
+                        let ids = batch
+                            .column(0)
+                            .as_any()
+                            .downcast_ref::<Int32Array>()
+                            .unwrap();
+                        batches.push(ids.values().to_vec());
+                    }
+                    returns.push(batches);
+                }
+                assert_eq!(
+                    returns,
+                    vec![
+                        vec![vec![101, 102], vec![103], vec![104, 105], vec![106]],
+                        vec![vec![107, 108]]
+                    ]
+                );
+                Ok(())
+            })
+    }
+
+    #[test]
     fn drains_all_scan_partitions_with_a_bounded_positional_preview() -> Result<()> {
         let ctx = SessionContext::new();
         let table = memory_table(
@@ -350,11 +464,11 @@ mod tests {
                 let frame = ctx
                     .sql("SELECT id, NULL AS missing, '' AS blank FROM t")
                     .await?;
-                let full = run(frame.clone(), &ctx, 2).await?;
+                let full = run(frame.clone(), &ctx, 2, None).await?;
                 let mut rows = full["result"]["rows"].as_array().unwrap().clone();
                 rows.sort_by_key(|row| row[0].to_string());
                 assert_eq!(rows, [json!(["1", null, ""]), json!(["2", null, ""])]);
-                let limited = run(frame, &ctx, 1).await?;
+                let limited = run(frame, &ctx, 1, None).await?;
                 assert_eq!(limited["physicalPlan"], full["physicalPlan"]);
                 assert_eq!(limited["result"]["rows"].as_array().unwrap().len(), 1);
                 assert_eq!(limited["result"]["totalRows"], 2);

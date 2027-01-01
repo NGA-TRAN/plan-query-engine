@@ -82,6 +82,26 @@ test("v1 smoke fixture returns only the requested result or plans", () => {
   assert.equal(analyzed.result, undefined);
 });
 
+test("Run preserves output when simulation is unsupported and never binds execution failures", () => {
+  const legacy = ok({ simulationInputs: { version: 1 } });
+  assert.deepEqual(legacy.result, ok().result);
+  assert.equal(legacy.simulationInputs?.status, "unavailable");
+  const sql = "SELECT * FROM generate_series(1, 3)";
+  const unbound = ok({ sql, simulationInputs: { version: 2 } });
+  assert.deepEqual(unbound.result, ok({ sql }).result);
+  assert.equal(unbound.simulationInputs?.status, "unavailable");
+  assert.equal(unbound.simulationInputs.reason, "UNSUPPORTED_SOURCE");
+  const failed = executeQuery(
+    request({
+      sql: "SELECT amount / (id - id) FROM orders",
+      simulationInputs: { version: 2 },
+    }),
+  );
+  assert.equal(failed.status, "error");
+  assert.equal(failed.simulationInputs, undefined);
+  assert.equal(failed.result, undefined);
+});
+
 test("Explain plans without evaluating rows; Analyze propagates execution errors", () => {
   const sql = "SELECT CAST(region AS INT) AS x FROM orders";
   assert.match(ok({ sql, action: "explain" }).physicalPlan!, /DataSourceExec/);
@@ -90,6 +110,36 @@ test("Explain plans without evaluating rows; Analyze propagates execution errors
     assert.equal(run.status, "error");
     assert.match(run.diagnostics[0], /Cannot cast string/);
     assert.equal(run.measuredPlan, undefined);
+  }
+});
+
+test("Tiny shop starter presets add one physical operator at a time", () => {
+  const scan = ["DataSourceExec"];
+  const filter = ["FilterExec", "  DataSourceExec"];
+  const project = ["ProjectionExec", "  FilterExec", "    DataSourceExec"];
+  for (const [id, expected] of [
+    ["scan", scan],
+    ["scan-filter", filter],
+    ["scan-filter-project", project],
+  ] as const) {
+    const preset = shop.presets.find((p) => p.id === id);
+    assert.ok(preset, id);
+    for (const [targetPartitions, batchSize] of [
+      [1, 4],
+      [2, 2],
+      [4, 1024],
+    ]) {
+      for (const action of ["explain", "analyze"] as const) {
+        const run = ok({
+          sql: preset.sql,
+          action,
+          settings: { targetPartitions, batchSize },
+          simulationInputs: { version: 1 },
+        });
+        assert.deepEqual(topology(run.physicalPlan!), expected);
+        assert.equal(run.simulationInputs?.status, "available");
+      }
+    }
   }
 });
 
@@ -108,10 +158,10 @@ test("Tiny shop presets preserve topology and metrics at 1, 2 and 4 partitions",
         topology(analyzed.measuredPlan!),
         topology(run.physicalPlan!),
       );
-      // VALUES is a bare memory source with no output_rows counter.
-      if (id === "values") {
+      // Bare memory scans have no output_rows counter.
+      if (id === "values" || id === "scan") {
         assert.match(analyzed.measuredPlan!, /DataSourceExec: .*metrics=\[\]/);
-        assert.equal(run.result!.totalRows, 2);
+        assert.equal(run.result!.totalRows, id === "values" ? 2 : 8);
       } else {
         assert.match(analyzed.measuredPlan!, /metrics=\[.*output_rows=/);
       }
@@ -213,10 +263,12 @@ test("escaped preview bytes are capped without stopping the count", () => {
   assert.equal(result.rows.at(-1)![0], '"'.repeat(1024));
   const oversized = ok({
     sql: "SELECT repeat(region, 300000) AS text FROM orders WHERE id = 101",
-  }).result!;
-  assert.deepEqual(oversized.rows, []);
-  assert.equal(oversized.truncated, true);
-  assert.equal(oversized.totalRows, 1);
+    simulationInputs: { version: 2 },
+  });
+  assert.equal(oversized.simulationInputs?.status, "available");
+  assert.deepEqual(oversized.result!.rows, []);
+  assert.equal(oversized.result!.truncated, true);
+  assert.equal(oversized.result!.totalRows, 1);
 });
 
 test("preview bounds never become SQL LIMIT or drop root partitions", () => {

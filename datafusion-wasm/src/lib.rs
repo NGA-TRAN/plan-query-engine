@@ -3,12 +3,15 @@ mod arrow_input;
 mod bike_range;
 mod optimizer;
 mod query;
+mod simulation;
 pub use optimizer::optimizer_settings;
 pub use query::{query_arrow, query_sql};
 
 use datafusion::{
     arrow::{
-        array::{ArrayRef, BooleanArray, Float64Array, Int32Array, Int64Array, StringArray},
+        array::{
+            ArrayRef, BooleanArray, Float64Array, Int32Array, Int64Array, StringArray, UInt64Array,
+        },
         datatypes::{DataType, Field, Schema},
         record_batch::RecordBatch,
     },
@@ -28,7 +31,18 @@ fn column(field: &Field, rows: &[Value]) -> ArrayRef {
                 .map(|v| v.as_i64().map(|n| n as i32))
                 .collect::<Int32Array>(),
         ),
-        DataType::Int64 => Arc::new(values.map(Value::as_i64).collect::<Int64Array>()),
+        // Wide fixture cells may be decimal strings so the JS → JSON boundary
+        // never requires conversion to a lossy floating-point number.
+        DataType::Int64 => Arc::new(
+            values
+                .map(|v| v.as_i64().or_else(|| v.as_str()?.parse().ok()))
+                .collect::<Int64Array>(),
+        ),
+        DataType::UInt64 => Arc::new(
+            values
+                .map(|v| v.as_u64().or_else(|| v.as_str()?.parse().ok()))
+                .collect::<UInt64Array>(),
+        ),
         DataType::Float64 => Arc::new(values.map(Value::as_f64).collect::<Float64Array>()),
         DataType::Boolean => Arc::new(values.map(Value::as_bool).collect::<BooleanArray>()),
         _ => Arc::new(values.map(Value::as_str).collect::<StringArray>()),
@@ -38,7 +52,7 @@ fn column(field: &Field, rows: &[Value]) -> ArrayRef {
 /// A memory table from JSON:
 /// `{"columns": [{"name": "k", "type": "int32", "nullable": true}, ...],
 ///   "batches": [...]}` for one partition, or `"partitions": [[...], ...]` for
-/// several. Types are int32, int64, float64, utf8 and boolean; columns are
+/// several. Types are int32, int64, uint64, float64, utf8 and boolean; columns are
 /// nullable unless `"nullable": false`.
 fn memory_table(name: &str, spec: &Value) -> Result<MemTable> {
     let invalid = |what: String| DataFusionError::Plan(format!("table {name}: {what}"));
@@ -53,6 +67,7 @@ fn memory_table(name: &str, spec: &Value) -> Result<MemTable> {
             let data_type = match c["type"].as_str() {
                 Some("int32") => DataType::Int32,
                 Some("int64") => DataType::Int64,
+                Some("uint64") => DataType::UInt64,
                 Some("float64") => DataType::Float64,
                 Some("utf8") => DataType::Utf8,
                 Some("boolean") => DataType::Boolean,

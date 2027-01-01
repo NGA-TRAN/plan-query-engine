@@ -67,9 +67,12 @@ try {
 ```
 
 `listDatasets()` does not load WASM. Pick a sample from `presets` or write a
-single read-only statement. **Tiny shop** has orders and users. **Bike share**
-has 81,920 rides, 24 stations, three passes and four neighborhoods. Both
-datasets are synthetic and versioned. See the [v1 types](https://github.com/NGA-TRAN/plan-query-engine/blob/main/src/core/queryApi.ts).
+single read-only statement. All fixtures are synthetic and versioned.
+
+- **Tiny shop** — follow eight orders and four customers through individual operators.
+- **Medium shop** — explore parallel execution with 600 orders across four uneven partitions.
+- **Bike share** — compare mixed and sorted layouts for 81,920 rides, 24 stations,
+  three passes and four neighborhoods.
 
 The worker generates Bike share rows on first use and caches each requested
 layout separately. There is no ride data download. The dataset reference
@@ -87,6 +90,131 @@ Each engine handles one request at a time. Use unique request IDs. Call
 `engine.cancel(id)` to terminate active work or `engine.dispose()` when
 finished. A timeout or cancellation discards the worker. The next request
 on a non-disposed engine creates a fresh worker.
+
+### Experimental simulation inputs
+
+Starting in `0.1.0-alpha.5`, simulation inputs are opt-in. The public engine
+API stays at version 1. Serve all four runtime files from the same build.
+The package includes `index.d.ts` and `queryApi.d.ts`.
+
+`listDatasets()` includes optional `learning` guidance
+on each built-in manifest. Use `focus` and `description` in the picker and
+`objectives` for the lesson. Sort by `learning.order` ascending for Tiny shop
+→ Medium shop → Bike share. The catalog itself keeps its existing order.
+When guidance is absent, keep the dataset label and omit the lesson.
+
+For playback, match the completed request's dataset ID **and version** to the
+catalog. Pass its `learning` object alongside the resolved inputs so Simulator
+does not need an engine connection. The objectives describe the dataset;
+use the actual physical plan to decide which operators to highlight.
+
+The Tiny shop presets `scan`, `scan-filter` and `scan-filter-project` use the
+same two order columns. Filtering keeps five of eight rows; aliasing `id` to
+`order_id` adds a physical projection without changing those five rows.
+
+`medium-shop` version `1` reuses those schemas and starters. Its 600 orders
+span four partitions (251, 173, 109 and 67 rows) with 8, 6, 4 and 3 batches of
+at most 32 rows. Of 48 customers, one has 120 orders and four have none.
+Try `region-totals`, `tier-totals` and `customer-orders` at four target
+partitions and batch size 16. A full orders scan yields 39 stream batches.
+For a partitioned join, set both `hash_join_single_partition_threshold`
+and `hash_join_single_partition_threshold_rows` to zero.
+
+```ts
+// On submission; keep this exact completed object, not a copy or just its ID.
+const run = await engine.execute({
+  ...request, // action "run", "explain" or "analyze"
+  simulationInputs: { version: 2 },
+});
+
+// On Simulate, after checking the simulator supports the plan's operators:
+if (run.status === "ok" && engine.resolveSimulationInputs) {
+  const payload = await engine.resolveSimulationInputs(run);
+  if (payload.status === "available") openSimulator(payload);
+  else showUnavailable(payload.reason, payload.message);
+}
+```
+
+V2 supports Run, Explain and Analyze. For Run, the
+engine binds the exact physical plan it passes to execution. It does not
+replan or execute the SQL again. `previewRows` and the preview byte cap
+limit the displayed rows only, not the original input batches or total count.
+
+Keep each action's output on the original `QueryRun`: `result` for Run,
+`logicalPlan` and `physicalPlan` for Explain, and `measuredPlan` for Analyze.
+Use `physicalPlan` for the unannotated plan and `run.simulationInputs.status`
+to check availability before resolution. An unavailable binding does not
+invalidate a successful result. Failed or cancelled queries have no binding.
+The resolved payload excludes the preview, logical plan and metrics.
+
+`planFingerprint` is lowercase SHA-256 of the exact UTF-8 plan text. Different
+projections can print identically: never key a binding by this digest alone.
+`bindingId` identifies one completion. The package version, packaged WASM
+digest, dataset version, layout and serialized fixture digest pin the inputs.
+`request` contains submitted settings; `effectiveSettings` includes all
+supported optimizer defaults after overrides.
+
+V1 remains limited to Explain and Analyze on both shops. V2 adds `nodes` in physical preorder.
+Each `path` identifies a node, with `[]` at the root. Use its `outputSchema`
+in array order, not by name. For `Partial` and `PartialReduce` aggregates,
+`stateFieldIndices` groups positions by aggregate expression. For example,
+`GROUP BY region` with `COUNT(*)`, `SUM(amount)` and `AVG(amount)` produces
+`[[1], [2], [3, 4]]`; the average state is a UInt64 count followed by a
+Float64 sum. No intermediate rows or timings are included.
+
+Each v2 `AggregateExec` has `aggregateArguments`:
+one array per physical aggregate, then one binding per accumulator input
+in DataFusion order (including any appended ordering expressions).
+`column.inputIndex` is zero-based in the **immediate child's** `outputSchema`
+at `[...path, 0]`. In Medium shop `customer-orders`, the partial `COUNT(o.id)`
+reads `[{ kind: "column", inputIndex: 1 }]`, the nullable order ID, not the
+customer ID at slot 0. `COUNT(*)` can instead read
+`[{ kind: "literal", type: "Int64", value: 1n }]`. Literal values preserve
+nulls and use `bigint` for Int64/UInt64. Follow `cast.input` for coercions
+to `cast.type`. Other computed arguments expose ordered `expression.children`;
+their text is for display, not an executable expression contract.
+
+`Final`, `FinalPartitioned` and `PartialReduce` consume child state slots,
+so a merged average has two column bindings. `stateFieldIndices` still
+describes **output** positions only. Missing `aggregateArguments` on an
+older build means unavailable, not zero arguments.
+
+Each node has effective `partitioning` and `ordering`. Sort keys include
+direction and null placement. `outputIndex` is null for computed expressions.
+Ordering is global for one output partition, otherwise per partition.
+Hash keys and counts describe distribution, not actual destination IDs;
+label simulated routes as modeled. Range cuts are ordered key tuples with
+lower bounds inclusive and upper bounds exclusive (equality goes right).
+
+Bike share requires v2. `dataset.layout` is `mixed` or `sorted-ranges`
+according to the submitted `rangeLayout` setting. Resolution uses the
+worker's cached input or regenerates it after cancellation, verifies its
+fingerprint and transfers only referenced tables. `sourceRange` and
+`sourceOrdering` on resolved tables describe the supplied sorted ranges.
+Use **node** properties for the actual optimized plan: reordering columns
+can preserve ordering but lose range partitioning; omitting a key or
+increasing the target partition count can remove both guarantees.
+
+The resolved `ResolvedSimulationInputs` includes that manifest, the request,
+plan, DataFusion version and original typed `tables`, once per referenced
+table. For each scan occurrence, follow `path` from the root (`[]`) in physical
+child order. Within each planned partition, look up each assignment at
+`table.partitions[sourcePartition].batches[sourceBatch]`. Map row cells by
+`outputSchema[].sourceIndex` in output order (including an empty projection).
+Apply `fetch` per partition, then split each remaining batch independently at
+`effectiveSettings.batchSize`. For example, `[3, 3]` at size 2 returns
+`[2, 1, 2, 1]`, not `[2, 2, 2]`. These are stream semantics, not a recorded
+execution schedule. `ordering: null` means no ordering guarantee; partitioning
+`unknown` still has a known count. Missing bindings are explicitly unavailable.
+
+Resolution verifies the fixture fingerprint without SQL. Bindings survive
+edits and later queries until engine disposal.
+Pass the frozen resolved value directly to the embedded simulator; it needs no
+engine and remains usable after disposal. Structured cloning preserves data,
+not JavaScript freeze flags. Keep payloads and bindings out of URLs.
+V2 uses `bigint` for Int64/UInt64 cells and range cuts; do not JSON.stringify
+these payloads. Schema type names stay strings, as do ordinary Run previews.
+External IPC sources are not supported for simulation.
 
 ### Startup and query timeouts
 

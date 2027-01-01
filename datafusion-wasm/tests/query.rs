@@ -51,6 +51,34 @@ fn run_explain_and_analyze_return_distinct_payloads() {
 }
 
 #[test]
+fn run_v2_binds_the_executed_scan_without_changing_the_preview() {
+    let tables = shop();
+    let mut input = request();
+    let plain = query(&input, &tables);
+    input["simulationInputs"] = json!({"version":2});
+    let bound = query(&input, &tables);
+    assert_eq!(bound["physicalPlan"], plain["physicalPlan"]);
+    assert_eq!(bound["result"], plain["result"]);
+    let inputs = &bound["simulationInputs"];
+    assert_eq!(inputs["status"], "available", "{bound}");
+    assert_eq!(inputs["version"], 2);
+    assert_eq!(inputs["scans"][0]["table"], "orders");
+    assert_eq!(inputs["scans"][0]["outputSchema"][0]["sourceIndex"], 0);
+    assert_eq!(
+        inputs["nodes"][0]["outputSchema"],
+        bound["result"]["fields"]
+    );
+    assert!(inputs.get("tables").is_none());
+
+    input["previewRows"] = json!(0);
+    let empty = query(&input, &tables);
+    assert_eq!(empty["result"]["rows"], json!([]));
+    assert_eq!(empty["result"]["totalRows"], 2);
+    assert_eq!(empty["result"]["truncated"], true);
+    assert_eq!(empty["simulationInputs"], *inputs);
+}
+
+#[test]
 fn native_optimizer_catalog_matches_the_browser_and_enforces_wasm_limits() {
     let catalog: Value = serde_json::from_str(&optimizer_settings()).unwrap();
     let browser: Value =
@@ -98,6 +126,21 @@ fn rejects_writes_and_mismatched_fixtures() {
 }
 
 #[test]
+fn wide_fixture_integers_cross_the_json_boundary_exactly() {
+    let mut tables = shop();
+    tables["orders"] = json!({
+        "columns":[{"name":"lo","type":"int64"},{"name":"hi","type":"uint64"}],
+        "batches":[[{"lo":"-9223372036854775808","hi":"18446744073709551615"}]]
+    });
+    let mut input = request();
+    input["sql"] = json!("SELECT lo, hi FROM orders");
+    assert_eq!(
+        query(&input, &tables)["result"]["rows"],
+        json!([["-9223372036854775808", "18446744073709551615"]])
+    );
+}
+
+#[test]
 fn bike_ranges_include_split_points_and_validate_order_across_batches() {
     let mut input = request();
     input["dataset"]["id"] = json!("bike-share");
@@ -131,6 +174,20 @@ fn bike_ranges_include_split_points_and_validate_order_across_batches() {
         run["result"]["rows"],
         json!([["2"], ["3"], ["3"], ["9"], ["16"]])
     );
+    let mut explain = input.clone();
+    explain["action"] = json!("explain");
+    explain["simulationInputs"] = json!({"version":2});
+    explain["sql"] = json!("SELECT station_id, start_hour FROM rides");
+    let result = query(&explain, &tables);
+    let node = &result["simulationInputs"]["nodes"][0];
+    assert_eq!(
+        node["partitioning"]["splitPoints"],
+        json!([[3], [9], [16]]),
+        "{result}"
+    );
+    assert_eq!(node["partitioning"]["boundary"], "equal-goes-right");
+    assert_eq!(node["ordering"]["scope"], "partition");
+    assert_eq!(node["ordering"]["keys"][1]["outputIndex"], 1);
     tables["rides"]["partitions"][1][1][0]["start_hour"] = json!(1);
     let error = query(&input, &tables);
     assert_eq!(error["status"], "error");

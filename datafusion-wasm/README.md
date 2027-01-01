@@ -2,9 +2,9 @@
 
 `query_sql(request, tables)` accepts two JSON strings and returns one JSON
 string. Each call creates a fresh Apache DataFusion 56.0.0 session. Pass the
-trusted inline tables separately from the request. Both Tiny shop and Bike
-share are built in; `settings.rangeLayout` selects the validated range layout
-for Bike share. No Cargo feature flags are required.
+trusted inline tables separately from the request. Tiny shop, Bike share and
+Medium shop are built in; `settings.rangeLayout` selects the validated range
+layout for Bike share. No Cargo feature flags are required.
 
 `optimizer_settings()` returns the supported optimizer catalog as a JSON
 array string. Both query bindings apply the [same request overrides](../README.md#optimizer-settings)
